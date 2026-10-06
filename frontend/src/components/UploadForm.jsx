@@ -1,10 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { BorderBeam } from '@/components/ui/border-beam';
-import { ShimmerButton } from '@/components/ui/shimmer-button';
-import { MagicCard } from '@/components/ui/magic-card';
 import { BlurFade } from '@/components/ui/blur-fade';
-import { AnimatedGradientText } from '@/components/ui/animated-gradient-text';
-import { Upload, Sparkles, Layers, RefreshCw, Cpu, Image as ImageIcon } from 'lucide-react';
+import { Upload, RefreshCw, FileCode } from 'lucide-react';
 
 export function UploadForm({
   onUpload,
@@ -24,40 +21,45 @@ export function UploadForm({
     }
   };
 
+  const pipelineStages = [
+    { num: '01', name: 'Upload', desc: 'Raw photo' },
+    { num: '02', name: 'Preprocess', desc: 'OpenCV derule' },
+    { num: '03', name: 'VLM Extract', desc: 'Qwen 3.8-27b' },
+    { num: '04', name: 'RAG Match', desc: 'pgvector cosine' },
+    { num: '05', name: 'Generate', desc: 'Okabe-Ito TikZ' },
+    { num: '06', name: 'Compile', desc: 'LaTeXmk + retry' },
+    { num: '07', name: 'Deliver', desc: 'SVG / PDF / PNG' },
+  ];
+
   return (
-    <div className="upload-view">
-      {/* Hero Section with BlurFade and Animated Gradient Text */}
-      <BlurFade delay={0.1} duration={0.5}>
-        <div className="hero-section text-center max-w-2xl mx-auto mb-8">
-          <div className="inline-flex items-center gap-2 mb-4 px-3 py-1 rounded-full border border-sky-500/30 bg-sky-500/10 backdrop-blur-sm">
-            <Sparkles className="w-3.5 h-3.5 text-sky-400" />
-            <AnimatedGradientText speed={1.2} colorFrom="#38bdf8" colorTo="#818cf8" className="text-xs font-semibold tracking-wide">
-              Autonomous Diagram-to-TikZ Synthesis Engine
-            </AnimatedGradientText>
+    <div className="upload-view max-w-4xl mx-auto">
+      {/* Restrained Technical Header */}
+      <BlurFade delay={0.05} duration={0.3}>
+        <div className="hero-section text-center max-w-xl mx-auto mb-6">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 text-[11px] font-mono text-slate-600 dark:text-slate-300 shadow-sm mb-3">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            <span>9 OpenTikZ Templates &bull; pgvector RAG</span>
           </div>
 
-          <h1 className="hero-title text-3xl sm:text-4xl font-extrabold tracking-tight mb-3">
-            Hand-Drawn Sketches into{' '}
-            <span className="bg-gradient-to-r from-sky-400 via-indigo-400 to-purple-400 bg-clip-text text-transparent">
-              Verified TikZ Code
-            </span>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 mb-2">
+            Sketch-to-TikZ Compiler
           </h1>
-          <p className="hero-description text-slate-400 text-sm sm:text-base leading-relaxed">
-            Convert photos of whiteboard & paper sketches into publication-ready,
-            compilable LaTeX TikZ figures using parametric OpenTikZ templates and dual self-correction loops.
+          <p className="text-slate-500 dark:text-slate-400 text-xs sm:text-sm leading-relaxed">
+            Autonomous pipeline converting hand-drawn flowchart sketches into validated,
+            compilable LaTeX TikZ code with bounded self-correction loops.
           </p>
         </div>
       </BlurFade>
 
-      {/* Upload Dropzone Container with BorderBeam */}
-      <BlurFade delay={0.2} duration={0.5}>
+      {/* Tightened, Functional Dropzone */}
+      <BlurFade delay={0.1} duration={0.3}>
         <div className="relative max-w-2xl mx-auto">
           <div
-            className={`relative rounded-2xl border transition-all duration-300 p-8 sm:p-10 text-center cursor-pointer overflow-hidden backdrop-blur-md ${
+            className={`relative rounded-xl border transition-all duration-200 p-6 sm:p-7 text-center cursor-pointer overflow-hidden backdrop-blur-sm ${
               dragOver
-                ? 'border-sky-400 bg-sky-950/30 shadow-[0_0_30px_rgba(56,189,248,0.25)]'
-                : 'border-slate-800 bg-slate-900/60 hover:border-slate-700 hover:bg-slate-900/80 shadow-xl'
-            } ${isUploading ? 'opacity-80 pointer-events-none' : ''}`}
+                ? 'border-sky-500 bg-sky-50/50 dark:bg-sky-950/20 shadow-md'
+                : 'border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-900/50 hover:border-slate-400 dark:hover:border-slate-700 shadow-sm dark:shadow-lg'
+            } ${isUploading ? 'opacity-70 pointer-events-none' : ''}`}
             onDragOver={(e) => {
               e.preventDefault();
               setDragOver(true);
@@ -66,13 +68,13 @@ export function UploadForm({
             onDrop={handleDrop}
             onClick={() => fileInputRef.current?.click()}
           >
-            {/* Magic UI Border Beam Effect */}
+            {/* Subtle border beam */}
             <BorderBeam
-              size={180}
-              duration={10}
-              colorFrom="#38bdf8"
-              colorTo="#818cf8"
-              borderWidth={1.5}
+              size={120}
+              duration={12}
+              colorFrom="#0ea5e9"
+              colorTo="#6366f1"
+              borderWidth={1}
             />
 
             <input
@@ -87,63 +89,63 @@ export function UploadForm({
               }}
             />
 
-            {/* Dropzone Visuals */}
-            <div className="flex flex-col items-center justify-center gap-4">
-              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-sky-500/20 to-indigo-500/10 border border-sky-500/30 flex items-center justify-center text-sky-400 shadow-inner">
+            {/* Functional Content Layout */}
+            <div className="flex flex-col items-center justify-center gap-3">
+              <div className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 flex items-center justify-center text-slate-600 dark:text-slate-300 shadow-sm">
                 {isUploading ? (
-                  <RefreshCw className="w-8 h-8 animate-spin text-sky-400" />
+                  <RefreshCw className="w-5 h-5 animate-spin text-sky-500" />
                 ) : (
-                  <Upload className="w-8 h-8 transition-transform group-hover:-translate-y-1" />
+                  <Upload className="w-5 h-5 text-sky-500" />
                 )}
               </div>
 
               <div>
-                <h3 className="text-lg font-bold text-slate-100 mb-1">
+                <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200 mb-0.5">
                   {isUploading
-                    ? 'Uploading & Processing Sketch...'
-                    : 'Drop your hand-drawn diagram photo here'}
+                    ? 'Uploading and processing sketch...'
+                    : 'Drop diagram photograph or click to browse'}
                 </h3>
-                <p className="text-xs text-slate-400">
-                  Supports phone photos & scans (PNG, JPG, JPEG, WebP)
+                <p className="text-[11.5px] text-slate-500 dark:text-slate-400 font-mono">
+                  Accepts PNG, JPG, JPEG, WebP &bull; Phone photos, whiteboard sketches & scans
                 </p>
               </div>
 
-              {/* Shimmer Button for explicit click to browse */}
-              <div className="pt-2" onClick={(e) => e.stopPropagation()}>
-                <ShimmerButton
-                  shimmerColor="#38bdf8"
-                  shimmerSize="0.1em"
-                  shimmerDuration="2.5s"
-                  borderRadius="10px"
-                  background="rgba(15, 23, 42, 0.9)"
-                  className="px-5 py-2.5 text-xs font-semibold text-slate-200 border border-slate-700/80 hover:border-sky-500/50 shadow-md"
+              {/* Action row with Browse button & Deruling Toggle */}
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-3" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  className="px-3.5 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-750 text-xs font-medium text-slate-800 dark:text-slate-200 transition-all flex items-center gap-1.5 shadow-sm active:scale-95"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={isUploading}
                 >
-                  <span className="flex items-center gap-2">
-                    <ImageIcon className="w-4 h-4 text-sky-400" />
-                    Browse Photo
-                  </span>
-                </ShimmerButton>
-              </div>
+                  <FileCode className="w-3.5 h-3.5 text-sky-500" />
+                  <span>Browse File</span>
+                </button>
 
-              {/* Deruling Toggle Switch */}
-              <div
-                className="mt-3 inline-flex items-center gap-3 px-4 py-2 rounded-full bg-slate-950/70 border border-slate-800 text-xs text-slate-300"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    className="sr-only peer"
-                    checked={derulingEnabled}
-                    onChange={(e) => setDerulingEnabled(e.target.checked)}
-                  />
-                  <div className="w-9 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-sky-500"></div>
-                </label>
-                <span className="select-none font-medium text-slate-300">
-                  Auto-Remove Notebook Ruling Lines (OpenCV)
-                </span>
+                {/* Restyled Clean OpenCV Deruling Switch */}
+                <div
+                  className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-md bg-slate-100 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 transition-colors hover:border-slate-300 dark:hover:border-slate-700 select-none cursor-pointer"
+                  onClick={() => setDerulingEnabled(!derulingEnabled)}
+                >
+                  <div className="relative inline-flex items-center cursor-pointer">
+                    <input
+                      type="checkbox"
+                      className="sr-only"
+                      checked={derulingEnabled}
+                      onChange={(e) => setDerulingEnabled(e.target.checked)}
+                    />
+                    <div className={`w-7 h-4 rounded-full transition-colors duration-200 ease-in-out relative ${
+                      derulingEnabled ? 'bg-sky-500' : 'bg-slate-400 dark:bg-slate-700'
+                    }`}>
+                      <div className={`w-3 h-3 rounded-full bg-white transition-transform duration-200 ease-in-out absolute top-0.5 left-0.5 shadow-sm ${
+                        derulingEnabled ? 'translate-x-3' : 'translate-x-0'
+                      }`} />
+                    </div>
+                  </div>
+                  <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                    Auto-Remove Notebook Ruling Lines (OpenCV)
+                  </span>
+                </div>
               </div>
             </div>
           </div>
@@ -152,67 +154,39 @@ export function UploadForm({
 
       {/* Error alert if any */}
       {uploadError && (
-        <BlurFade delay={0.1}>
-          <div className="max-w-2xl mx-auto mt-4 p-3 rounded-xl bg-red-950/40 border border-red-500/40 text-red-200 text-xs flex items-center gap-2">
+        <BlurFade delay={0.05}>
+          <div className="max-w-2xl mx-auto mt-3 p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-500/40 text-red-700 dark:text-red-200 text-xs flex items-center gap-2 font-mono">
             <span>⚠️</span>
             <span>{uploadError}</span>
           </div>
         </BlurFade>
       )}
 
-      {/* Feature Highlights Grid with MagicCard Hover Effects */}
-      <BlurFade delay={0.3} duration={0.5}>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 max-w-4xl mx-auto mt-12">
-          <MagicCard
-            gradientColor="#0284c7"
-            gradientSize={180}
-            gradientOpacity={0.25}
-            className="rounded-xl border border-slate-800/80 bg-slate-900/40 p-5 backdrop-blur-sm"
-          >
-            <div className="w-9 h-9 rounded-lg bg-sky-500/10 border border-sky-500/20 flex items-center justify-center text-sky-400 mb-3">
-              <Sparkles className="w-5 h-5" />
-            </div>
-            <h4 className="text-sm font-bold text-slate-100 mb-1.5">
-              CV Preprocessing
-            </h4>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Hough deskewing, bilateral ink denoising, adaptive thresholding & line inpainting.
-            </p>
-          </MagicCard>
+      {/* Connected Pipeline Sequence Strip (Compact engineering architecture) */}
+      <BlurFade delay={0.15} duration={0.3}>
+        <div className="max-w-3xl mx-auto mt-8 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40 shadow-sm backdrop-blur-sm">
+          <div className="flex items-center justify-between mb-3 px-1">
+            <span className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
+              Execution Pipeline Architecture
+            </span>
+            <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">Autonomous &bull; Bounded Retries</span>
+          </div>
 
-          <MagicCard
-            gradientColor="#6366f1"
-            gradientSize={180}
-            gradientOpacity={0.25}
-            className="rounded-xl border border-slate-800/80 bg-slate-900/40 p-5 backdrop-blur-sm"
-          >
-            <div className="w-9 h-9 rounded-lg bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 mb-3">
-              <Cpu className="w-5 h-5" />
-            </div>
-            <h4 className="text-sm font-bold text-slate-100 mb-1.5">
-              RAG Template Match
-            </h4>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              MiniLM-L6 dense embeddings classify diagram semantics via cosine similarity search.
-            </p>
-          </MagicCard>
-
-          <MagicCard
-            gradientColor="#a855f7"
-            gradientSize={180}
-            gradientOpacity={0.25}
-            className="rounded-xl border border-slate-800/80 bg-slate-900/40 p-5 backdrop-blur-sm"
-          >
-            <div className="w-9 h-9 rounded-lg bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 mb-3">
-              <RefreshCw className="w-5 h-5" />
-            </div>
-            <h4 className="text-sm font-bold text-slate-100 mb-1.5">
-              Dual Self-Correction
-            </h4>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Autonomous multi-turn retry loops for both VLM schema and LaTeX syntax errors.
-            </p>
-          </MagicCard>
+          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
+            {pipelineStages.map((st) => (
+              <div
+                key={st.num}
+                className="flex flex-col items-center p-2 rounded-lg bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-center transition-colors"
+              >
+                <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">{st.num}</span>
+                <span className="font-semibold text-slate-800 dark:text-slate-200 text-xs mt-0.5">{st.name}</span>
+                <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-full">
+                  {st.desc}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
       </BlurFade>
     </div>

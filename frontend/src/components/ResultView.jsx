@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
-import { MagicCard } from '@/components/ui/magic-card';
 import { BlurFade } from '@/components/ui/blur-fade';
-import { ShimmerButton } from '@/components/ui/shimmer-button';
-import { Check, Copy, Download, Code, Eye, RefreshCw, FileText, Image as ImageIcon } from 'lucide-react';
+import { Check, Copy, Download, Code, FileText, Image as ImageIcon, Camera, Layers, Info } from 'lucide-react';
 
 // Helper to convert SVG content or URL to a high-resolution PNG using HTML5 Canvas
 function downloadSvgAsPng(svgContent, svgUrl, filename) {
@@ -200,90 +198,95 @@ export function ResultView({ job, onReset }) {
   const isReview = job.status === 'needs_manual_review';
 
   return (
-    <BlurFade duration={0.4} blur="8px">
-      <div className="result-container flex flex-col gap-6">
+    <BlurFade duration={0.35} blur="6px">
+      <div className="result-container flex flex-col gap-5">
         {/* Header Bar */}
-        <header className="result-header flex justify-between items-center p-5 sm:p-6 rounded-2xl border border-slate-800 bg-slate-900/80 backdrop-blur-md shadow-xl flex-wrap gap-4">
+        <header className="result-header">
           <div className="header-info">
-            <div className="title-row flex items-center gap-3 mb-1">
-              <h2 className="text-xl font-bold text-slate-100">{job.filename || 'Hand-Drawn Sketch'}</h2>
-              <span className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
-                isSuccess
-                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
-                  : isReview
-                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-400'
-                  : 'bg-sky-500/10 border-sky-500/30 text-sky-400'
-              }`}>
-                {isSuccess ? '✓ Compiled Standalone' : isReview ? '⚠️ Needs Review' : 'Processing'}
+            <div className="title-row">
+              <h2 className="file-title">{job.filename || 'Hand-Drawn Sketch'}</h2>
+              <span className={`status-badge ${isSuccess ? 'done' : isReview ? 'needs_manual_review' : 'processing'}`}>
+                {isSuccess ? '✓ Compiled Standalone' : isReview ? '⚠️ Needs Manual Review' : 'Processing'}
               </span>
             </div>
-            <p className="subtitle text-xs text-slate-400">
-              Template: <strong className="text-slate-200">{job.matched_template}</strong> &bull; Match Score:{' '}
-              <strong className="text-slate-200">{(job.similarity_score * 100).toFixed(1)}%</strong> &bull; Job ID: <code className="text-slate-400">{job.job_id}</code>
+            
+            {/* Explanatory subtitle explaining match score */}
+            <p className="subtitle flex items-center flex-wrap gap-x-2 gap-y-1">
+              <span>Template: <strong className="text-slate-800 dark:text-slate-200">{job.matched_template}</strong></span>
+              <span>&bull;</span>
+              <span className="flex items-center gap-1">
+                Match Score: <strong className="text-slate-800 dark:text-slate-200">{(job.similarity_score * 100).toFixed(1)}%</strong>
+                <span className="inline-flex items-center text-[10.5px] text-slate-500 font-mono" title="Cosine similarity between extracted graph structure and indexed OpenTikZ template vector space">
+                  <Info className="w-3 h-3 text-slate-400 mr-0.5" />
+                  (cosine similarity to OpenTikZ template)
+                </span>
+              </span>
+              <span>&bull;</span>
+              <span>Job ID: <code className="font-mono text-slate-500">{job.job_id}</code></span>
             </p>
           </div>
 
-          <div className="header-actions flex items-center gap-2 flex-wrap">
+          <div className="header-actions">
             <button
-              className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700/80 transition-all flex items-center gap-1.5 shadow-sm active:scale-95"
+              className="btn btn-secondary active:scale-95"
               onClick={handleCopyCode}
               title="Copy LaTeX TikZ code to clipboard"
             >
               {copied ? (
                 <>
-                  <Check className="w-3.5 h-3.5 text-emerald-400" />
-                  <span className="text-emerald-400">Copied!</span>
+                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                  <span className="text-emerald-500 font-medium">Copied!</span>
                 </>
               ) : (
                 <>
-                  <Copy className="w-3.5 h-3.5 text-slate-400" />
+                  <Copy className="w-3.5 h-3.5" />
                   <span>Copy TikZ</span>
                 </>
               )}
             </button>
 
             <button
-              className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-700 bg-slate-900/60 text-slate-200 hover:border-slate-600 hover:bg-slate-800 transition-all flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm active:scale-95"
+              className="btn btn-outline active:scale-95"
               onClick={() => handleDownload('tex', `${job.job_id}.tex`)}
               disabled={!job.tex_url && !job.tex_content}
               title="Download TikZ LaTeX source (.tex)"
             >
-              <Code className="w-3.5 h-3.5 text-sky-400" />
+              <Code className="w-3.5 h-3.5" />
               <span>{downloading === 'tex' ? '...' : '.tex'}</span>
             </button>
 
             <button
-              className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-700 bg-slate-900/60 text-slate-200 hover:border-slate-600 hover:bg-slate-800 transition-all flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm active:scale-95"
+              className="btn btn-outline active:scale-95"
               onClick={() => handleDownload('pdf', `${job.job_id}.pdf`)}
               disabled={!job.pdf_url}
               title="Download Standalone PDF (.pdf)"
             >
-              <FileText className="w-3.5 h-3.5 text-indigo-400" />
+              <FileText className="w-3.5 h-3.5" />
               <span>{downloading === 'pdf' ? '...' : '.pdf'}</span>
             </button>
 
             <button
-              className="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-700 bg-slate-900/60 text-slate-200 hover:border-slate-600 hover:bg-slate-800 transition-all flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm active:scale-95"
+              className="btn btn-outline active:scale-95"
               onClick={() => handleDownload('png', `${job.job_id}.png`)}
               disabled={!job.png_url && !job.svg_content && !job.svg_url}
               title="Download High-Resolution Image (.png)"
             >
-              <ImageIcon className="w-3.5 h-3.5 text-purple-400" />
+              <ImageIcon className="w-3.5 h-3.5" />
               <span>{downloading === 'png' ? '...' : '.png'}</span>
             </button>
 
             <button
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold transition-all flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed shadow-[0_0_15px_rgba(14,165,233,0.3)] active:scale-95"
+              className="btn btn-primary active:scale-95"
               onClick={() => handleDownload('svg', `${job.job_id}.svg`)}
               disabled={!job.svg_url && !job.svg_content}
               title="Download Scalable Vector Graphic (.svg)"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>{downloading === 'svg' ? 'Downloading...' : '.svg'}</span>
+              <span>{downloading === 'svg' ? 'Downloading...' : '⬇ .svg'}</span>
             </button>
 
             <button
-              className="px-3 py-2 text-xs font-semibold rounded-lg border border-sky-500/30 bg-sky-500/10 text-sky-400 hover:bg-sky-500/20 transition-all ml-2"
+              className="btn btn-new active:scale-95"
               onClick={onReset}
             >
               + New Sketch
@@ -293,51 +296,42 @@ export function ResultView({ job, onReset }) {
 
         {/* Review Warning if any */}
         {isReview && (
-          <div className="p-4 rounded-xl border border-amber-500/40 bg-amber-950/30 text-amber-200">
-            <div className="font-bold text-sm mb-1 flex items-center gap-2">
+          <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200">
+            <div className="font-semibold text-xs mb-1 flex items-center gap-2">
               <span>⚠️</span>
               <span>LaTeX Standalone Compilation Note</span>
             </div>
-            <p className="text-xs text-amber-300/80 mb-2">
+            <p className="text-xs text-amber-700 dark:text-amber-300/80 mb-2">
               The diagram topology was validated, but standalone TeX compilation encountered issues after 3 attempts.
             </p>
             {job.error_log && (
-              <pre className="p-3 rounded-lg bg-slate-950/80 border border-slate-800 text-[11px] font-mono overflow-x-auto text-amber-200/90">
+              <pre className="p-3 rounded-lg bg-slate-900 border border-slate-800 text-[11px] font-mono overflow-x-auto text-amber-200">
                 {job.error_log}
               </pre>
             )}
           </div>
         )}
 
-        {/* Side-by-Side Comparison Area with MagicCard Containers */}
-        <div className="comparison-grid grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Side-by-Side Comparison Area */}
+        <div className="comparison-grid">
           {/* Left: Original / Cleaned Sketch Card */}
-          <MagicCard
-            gradientColor="#0ea5e9"
-            gradientSize={240}
-            gradientOpacity={0.16}
-            className="rounded-2xl border border-slate-800 bg-slate-900/60 overflow-hidden shadow-xl flex flex-col"
-          >
-            <div className="card-header flex justify-between items-center px-5 py-3.5 border-b border-slate-800 bg-slate-900/80">
-              <div className="card-title-group flex items-center gap-2">
-                <span className="text-lg">📷</span>
-                <span className="font-semibold text-sm text-slate-200">Hand-Drawn Sketch</span>
+          <div className="card sketch-card flex flex-col">
+            <div className="card-header">
+              <div className="card-title-group">
+                <Camera className="w-4 h-4 text-sky-500" />
+                <span className="card-title">Hand-Drawn Sketch</span>
               </div>
               <div className="card-actions flex items-center gap-2">
                 {job.cleaned_url && (
-                  <div className="pill-toggle inline-flex rounded-full p-0.5 bg-slate-950 border border-slate-800 text-[11px]">
+                  <div className="pill-toggle">
                     <button
-                      className={`px-3 py-1 rounded-full font-medium transition-all ${
-                        !showCleaned ? 'bg-slate-800 text-slate-100 shadow-sm' : 'text-slate-400 hover:text-slate-200'
-                      }`}
+                      className={`toggle-btn ${!showCleaned ? 'active' : ''}`}
                       onClick={() => setShowCleaned(false)}
                     >
                       Raw Photo
                     </button>
                     <button
-                      className={`px-3 py-1 rounded-full font-medium transition-all ${
-                        showCleaned ? 'bg-slate-800 text-slate-100 shadow-sm' : 'text-slate-400 hover:text-slate-200'
-                      }`}
+                      className={`toggle-btn ${showCleaned ? 'active' : ''}`}
                       onClick={() => setShowCleaned(true)}
                     >
                       Deskewed & Deruled
@@ -345,7 +339,7 @@ export function ResultView({ job, onReset }) {
                   </div>
                 )}
                 <button
-                  className="px-2.5 py-1 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-medium border border-slate-700 transition-colors"
+                  className="px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-medium border border-slate-200 dark:border-slate-700 transition-colors"
                   onClick={() =>
                     handleDownload(
                       showCleaned && job.cleaned_url ? 'cleaned' : 'original',
@@ -359,41 +353,32 @@ export function ResultView({ job, onReset }) {
               </div>
             </div>
 
-            <div className="img-container p-6 flex items-center justify-center min-h-[520px] bg-slate-950/50">
+            <div className="img-container flex-1">
               <img
                 src={showCleaned && job.cleaned_url ? job.cleaned_url : job.original_url}
                 alt="Hand-drawn diagram sketch"
-                className="max-h-[520px] max-w-full object-contain rounded-lg shadow-md"
+                className="preview-img"
               />
             </div>
-          </MagicCard>
+          </div>
 
           {/* Right: Rendered OpenTikZ Vector / Code Card */}
-          <MagicCard
-            gradientColor="#818cf8"
-            gradientSize={240}
-            gradientOpacity={0.16}
-            className="rounded-2xl border border-slate-800 bg-slate-900/60 overflow-hidden shadow-xl flex flex-col"
-          >
-            <div className="card-header flex justify-between items-center px-5 py-3.5 border-b border-slate-800 bg-slate-900/80">
-              <div className="card-title-group flex items-center gap-2">
-                <span className="text-lg">🎨</span>
-                <span className="font-semibold text-sm text-slate-200">Compiled OpenTikZ Output</span>
+          <div className="card output-card flex flex-col">
+            <div className="card-header">
+              <div className="card-title-group">
+                <Layers className="w-4 h-4 text-indigo-500" />
+                <span className="card-title">Compiled OpenTikZ Output</span>
               </div>
 
-              <div className="view-mode-tabs inline-flex rounded-full p-0.5 bg-slate-950 border border-slate-800 text-[11px]">
+              <div className="view-mode-tabs">
                 <button
-                  className={`px-3 py-1 rounded-full font-medium transition-all ${
-                    activeTab === 'svg' ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30' : 'text-slate-400 hover:text-slate-200'
-                  }`}
+                  className={`tab-btn ${activeTab === 'svg' ? 'active' : ''}`}
                   onClick={() => setActiveTab('svg')}
                 >
                   Vector SVG
                 </button>
                 <button
-                  className={`px-3 py-1 rounded-full font-medium transition-all ${
-                    activeTab === 'tex' ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30' : 'text-slate-400 hover:text-slate-200'
-                  }`}
+                  className={`tab-btn ${activeTab === 'tex' ? 'active' : ''}`}
                   onClick={() => setActiveTab('tex')}
                 >
                   TikZ Code
@@ -401,32 +386,31 @@ export function ResultView({ job, onReset }) {
               </div>
             </div>
 
-            <div className="output-content p-6 flex-1 flex flex-col min-h-[520px] bg-slate-950/50">
+            <div className="output-content flex-1">
               {activeTab === 'svg' ? (
-                <div className="svg-wrapper flex-1 flex items-center justify-center overflow-auto">
+                <div className="svg-wrapper">
                   {job.svg_content ? (
                     <div
-                      className="rendered-svg-target max-h-[520px] w-full flex items-center justify-center [&_svg]:max-h-[500px] [&_svg]:w-auto [&_svg]:drop-shadow-lg"
+                      className="rendered-svg-target"
                       dangerouslySetInnerHTML={{ __html: job.svg_content }}
                     />
                   ) : job.svg_url ? (
-                    <img src={job.svg_url} alt="Rendered OpenTikZ SVG" className="max-h-[500px] w-auto drop-shadow-lg" />
+                    <img src={job.svg_url} alt="Rendered OpenTikZ SVG" className="preview-img" />
                   ) : (
-                    <div className="text-slate-500 text-xs flex items-center gap-2">
-                      <RefreshCw className="w-4 h-4 animate-spin" />
+                    <div className="text-slate-400 text-xs">
                       Generating vector SVG preview...
                     </div>
                   )}
                 </div>
               ) : (
-                <div className="code-viewer-wrapper flex-1 bg-slate-950 p-4 rounded-xl border border-slate-800/80 overflow-auto font-mono text-xs text-sky-300">
+                <div className="code-viewer-wrapper">
                   <pre className="whitespace-pre">
                     <code>{job.tex_content || '% No TikZ source available.'}</code>
                   </pre>
                 </div>
               )}
             </div>
-          </MagicCard>
+          </div>
         </div>
       </div>
     </BlurFade>
