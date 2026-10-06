@@ -326,6 +326,10 @@ def pdf_to_svg(job_id: str) -> Optional[Path]:
             vector_svg = generate_vector_svg_from_structure(struct_obj)
             with open(svg_path, "w", encoding="utf-8") as sf:
                 sf.write(vector_svg)
+            try:
+                svg_to_png(job_id)
+            except Exception:
+                pass
             return svg_path
         except Exception:
             pass
@@ -339,5 +343,57 @@ def pdf_to_svg(job_id: str) -> Optional[Path]:
     vector_svg = generate_flowchart_vector_svg(tex_content)
     with open(svg_path, "w", encoding="utf-8") as sf:
         sf.write(vector_svg)
+    try:
+        svg_to_png(job_id)
+    except Exception:
+        pass
 
     return svg_path
+
+
+def svg_to_png(job_id: str) -> Optional[Path]:
+    """
+    Render output.svg into raster output.png using headless browser if available.
+    """
+    job_dir = settings.storage_dir / job_id
+    svg_path = job_dir / "output.svg"
+    png_path = job_dir / "output.png"
+    if not svg_path.exists():
+        return None
+    if png_path.exists():
+        return png_path
+
+    chrome_candidates = [
+        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        shutil.which("google-chrome"),
+        shutil.which("chrome"),
+        shutil.which("chromium"),
+        shutil.which("msedge"),
+    ]
+    browser_bin = next((c for c in chrome_candidates if c and Path(c).exists()), None)
+    if browser_bin:
+        try:
+            html_path = job_dir / "_render_tmp.html"
+            svg_content = svg_path.read_text(encoding="utf-8")
+            html_path.write_text(
+                f"<!DOCTYPE html><html><body style='margin:0;padding:20px;background:#ffffff;display:flex;justify-content:center;'>{svg_content}</body></html>",
+                encoding="utf-8"
+            )
+            cmd = [
+                str(browser_bin),
+                "--headless=new",
+                "--disable-gpu",
+                f"--screenshot={str(png_path)}",
+                "--window-size=680,900",
+                html_path.resolve().as_uri()
+            ]
+            subprocess.run(cmd, capture_output=True, timeout=12)
+            if html_path.exists():
+                html_path.unlink()
+            if png_path.exists():
+                return png_path
+        except Exception:
+            pass
+    return None

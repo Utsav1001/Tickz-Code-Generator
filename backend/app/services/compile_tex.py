@@ -232,13 +232,6 @@ def compile_and_self_correct(job_id: str, max_attempts: int = 3) -> Dict[str, An
             with open(meta_file_job, "w", encoding="utf-8") as mf:
                 json.dump(meta, mf, indent=2)
                 
-            # Automatically render / update SVG on compile success
-            try:
-                from .render_svg import pdf_to_svg
-                pdf_to_svg(job_id)
-            except Exception:
-                pass
-
             return {
                 "job_id": job_id,
                 "status": "compiled",

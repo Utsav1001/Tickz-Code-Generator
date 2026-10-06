@@ -1,8 +1,9 @@
 import json
 from pathlib import Path
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse
 from ..config import settings
-from ..services.render_svg import pdf_to_svg
+from ..services.render_svg import pdf_to_svg, svg_to_png
 from ..services.storage_client import get_job_file_url
 
 router = APIRouter(tags=["jobs"])
@@ -11,7 +12,7 @@ router = APIRouter(tags=["jobs"])
 @router.get("/jobs/{job_id}")
 def get_job_details(job_id: str):
     """
-    Retrieve full job status and static resource URLs (original, cleaned, generated.tex, output.pdf, output.svg).
+    Retrieve full job status and static resource URLs (original, cleaned, generated.tex, output.pdf, output.svg, output.png).
     """
     job_dir = settings.storage_dir / job_id
     if not job_dir.exists() or not job_dir.is_dir():
@@ -59,6 +60,14 @@ def get_job_details(job_id: str):
             pass
             
     has_svg = svg_path.exists()
+
+    png_path = job_dir / "output.png"
+    if not png_path.exists() and has_svg:
+        try:
+            svg_to_png(job_id)
+        except Exception:
+            pass
+    has_png = png_path.exists()
     
     # Read content previews
     tex_content = ""
@@ -97,11 +106,78 @@ def get_job_details(job_id: str):
         "tex_url": get_job_file_url(job_id, "generated.tex") if has_tex else None,
         "pdf_url": get_job_file_url(job_id, "output.pdf") if has_pdf else None,
         "svg_url": get_job_file_url(job_id, "output.svg") if has_svg else None,
+        "png_url": get_job_file_url(job_id, "output.png") if has_png else None,
         "tex_content": tex_content,
         "svg_content": svg_content,
         "error_log": metadata.get("error_log"),
         "metadata": metadata
     }
+
+
+@router.get("/jobs/{job_id}/download/{file_type}")
+def download_job_file(job_id: str, file_type: str):
+    """
+    Direct file download endpoint returning proper Content-Disposition: attachment header.
+    file_type can be: 'svg', 'png', 'tex', 'pdf', 'cleaned', 'original'
+    """
+    job_dir = settings.storage_dir / job_id
+    if not job_dir.exists() or not job_dir.is_dir():
+        raise HTTPException(status_code=404, detail=f"Job {job_id} not found.")
+
+    file_type = file_type.lower().strip(".")
+    target_path = None
+    media_type = "application/octet-stream"
+    download_filename = f"{job_id}.{file_type}"
+
+    if file_type == "tex":
+        target_path = job_dir / "generated.tex"
+        media_type = "text/plain; charset=utf-8"
+        download_filename = f"diagram_{job_id[:8]}.tex"
+    elif file_type == "pdf":
+        target_path = job_dir / "output.pdf"
+        media_type = "application/pdf"
+        download_filename = f"diagram_{job_id[:8]}.pdf"
+    elif file_type == "svg":
+        target_path = job_dir / "output.svg"
+        if not target_path.exists():
+            try:
+                pdf_to_svg(job_id)
+            except Exception:
+                pass
+        media_type = "image/svg+xml"
+        download_filename = f"diagram_{job_id[:8]}.svg"
+    elif file_type == "png":
+        target_path = job_dir / "output.png"
+        if not target_path.exists():
+            try:
+                svg_to_png(job_id)
+            except Exception:
+                pass
+        media_type = "image/png"
+        download_filename = f"diagram_{job_id[:8]}.png"
+    elif file_type in ["cleaned", "clean"]:
+        target_path = job_dir / "cleaned.png"
+        media_type = "image/png"
+        download_filename = f"sketch_cleaned_{job_id[:8]}.png"
+    elif file_type in ["original", "raw"]:
+        candidates = list(job_dir.glob("original.*"))
+        if candidates:
+            target_path = candidates[0]
+            ext = target_path.suffix.lstrip(".") or "png"
+            media_type = f"image/{ext}"
+            download_filename = f"sketch_original_{job_id[:8]}.{ext}"
+    else:
+        raise HTTPException(status_code=400, detail=f"Unsupported file type: {file_type}")
+
+    if not target_path or not target_path.exists():
+        raise HTTPException(status_code=404, detail=f"File {file_type} not found for job {job_id}")
+
+    return FileResponse(
+        path=str(target_path),
+        media_type=media_type,
+        filename=download_filename,
+        content_disposition_type="attachment"
+    )
 
 
 @router.get("/jobs")

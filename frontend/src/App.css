@@ -493,6 +493,33 @@ input:checked + .slider:before {
   color: var(--text-primary);
 }
 
+.card-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-icon-download {
+  background: #1e293b;
+  border: 1px solid #334155;
+  color: #94a3b8;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 12px;
+  border-radius: 14px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.btn-icon-download:hover {
+  background: #334155;
+  color: #f8fafc;
+  border-color: #64748b;
+}
+
 .img-container {
   padding: 20px;
   display: flex;
@@ -550,19 +577,10 @@ input:checked + .slider:before {
 
 .rendered-svg-target {
   width: 100%;
-  max-width: 520px;
+  max-width: 500px;
   display: flex;
   align-items: center;
   justify-content: center;
-}
-
-.rendered-svg-target svg,
-.rendered-svg-img {
-  width: 100%;
-  height: auto;
-  max-height: 520px;
-  display: block;
-  object-fit: contain;
 }
 
 .code-viewer-wrapper {

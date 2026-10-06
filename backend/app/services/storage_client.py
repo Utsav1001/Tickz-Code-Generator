@@ -94,18 +94,11 @@ def save_job_file(
 
 
 def get_job_file_url(job_id: str, filename: str) -> str:
-    """Get the URL for a job file (prioritizes local /storage/ URL for reliable rendering)."""
-    local_path = settings.storage_dir / job_id / filename
-    if local_path.exists():
-        return f"/storage/{job_id}/{filename}"
-
-    client = get_supabase_client()
-    if client:
-        try:
-            storage_path = f"{job_id}/{filename}"
-            return client.storage.from_(settings.supabase_bucket).get_public_url(storage_path)
-        except Exception:
-            pass
+    """
+    Get the canonical same-origin URL for a job file.
+    Served directly by FastAPI static storage mount (/storage/) and proxied by Vite.
+    Prevents 404 NoSuchKey errors from external object stores and allows native browser downloads.
+    """
     return f"/storage/{job_id}/{filename}"
 
 
