@@ -1,0 +1,26 @@
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: sketch2tikz-db
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: sketch2tikz
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgrespassword
+    volumes:
+      - pgvector_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  compiler:
+    build:
+      context: ./compiler
+      dockerfile: Dockerfile
+    container_name: sketch2tikz-compiler
+    volumes:
+      - ./backend/storage:/workspace
+    entrypoint: ["tail", "-f", "/dev/null"]
+
+volumes:
+  pgvector_data:
+

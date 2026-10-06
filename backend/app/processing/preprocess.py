@@ -1,0 +1,213 @@
+import cv2
+import numpy as np
+from pathlib import Path
+from typing import Union, Tuple, Optional
+from .deruling import remove_ruling
+
+
+def load_image(image_input: Union[str, Path, bytes, np.ndarray]) -> np.ndarray:
+    """
+    Load image from file path, bytes, or return if already a numpy array.
+    Supports Windows paths with Unicode or spaces correctly.
+    """
+    if isinstance(image_input, np.ndarray):
+        return image_input
+    
+    if isinstance(image_input, bytes):
+        nparr = np.frombuffer(image_input, np.uint8)
+        img = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        if img is None:
+            raise ValueError("Failed to decode image from byte buffer.")
+        return img
+    
+    path_str = str(image_input)
+    img = cv2.imdecode(np.fromfile(path_str, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise FileNotFoundError(f"Could not load image from path: {path_str}")
+    return img
+
+
+def estimate_skew_angle(gray_image: np.ndarray, max_angle_deg: float = 30.0) -> float:
+    """
+    Estimate rotation/skew angle of the drawing/text using Hough Line Transform.
+    """
+    h, w = gray_image.shape[:2]
+    
+    # 1. Edge detection
+    edges = cv2.Canny(gray_image, 50, 150, apertureSize=3)
+    
+    # 2. Detect lines via probabilistic Hough transform
+    lines = cv2.HoughLinesP(
+        edges,
+        rho=1,
+        theta=np.pi / 180,
+        threshold=80,
+        minLineLength=int(min(w, h) * 0.15),
+        maxLineGap=15
+    )
+    
+    if lines is None or len(lines) == 0:
+        return 0.0
+    
+    angles = []
+    lengths = []
+    
+    for line in lines:
+        pts = line.ravel()
+        if len(pts) < 4:
+            continue
+        x1, y1, x2, y2 = int(pts[0]), int(pts[1]), int(pts[2]), int(pts[3])
+        dx = x2 - x1
+        dy = y2 - y1
+        length = np.sqrt(dx * dx + dy * dy)
+        
+        # Calculate raw angle in degrees
+        angle_rad = np.arctan2(dy, dx)
+        angle_deg = np.degrees(angle_rad)
+        
+        # Normalize angle to near-horizontal [-45, 45] or near-vertical [-45, 45]
+        if -45 <= angle_deg <= 45:
+            # Near horizontal
+            if abs(angle_deg) <= max_angle_deg:
+                angles.append(angle_deg)
+                lengths.append(length)
+        elif angle_deg > 45:
+            # Near vertical (90 deg)
+            dev = angle_deg - 90
+            if abs(dev) <= max_angle_deg:
+                angles.append(dev)
+                lengths.append(length)
+        elif angle_deg < -45:
+            # Near vertical (-90 deg)
+            dev = angle_deg + 90
+            if abs(dev) <= max_angle_deg:
+                angles.append(dev)
+                lengths.append(length)
+                
+    if not angles:
+        return 0.0
+    
+    # Weighted median angle based on line lengths
+    angles = np.array(angles)
+    lengths = np.array(lengths)
+    
+    median_angle = float(np.median(angles))
+    close_mask = np.abs(angles - median_angle) < 5.0
+    
+    if np.sum(close_mask) > 0:
+        skew_angle = float(np.average(angles[close_mask], weights=lengths[close_mask]))
+    else:
+        skew_angle = median_angle
+        
+    return skew_angle
+
+
+def deskew_image(gray_image: np.ndarray, angle: float) -> np.ndarray:
+    """
+    Rotate image to correct skew, padding with clean white background.
+    """
+    if abs(angle) < 0.25:
+        return gray_image
+    
+    h, w = gray_image.shape[:2]
+    center = (w // 2, h // 2)
+    
+    rot_mat = cv2.getRotationMatrix2D(center, angle, 1.0)
+    
+    # Calculate new bounding dimensions to avoid clipping
+    cos = np.abs(rot_mat[0, 0])
+    sin = np.abs(rot_mat[0, 1])
+    new_w = int((h * sin) + (w * cos))
+    new_h = int((h * cos) + (w * sin))
+    
+    rot_mat[0, 2] += (new_w / 2) - center[0]
+    rot_mat[1, 2] += (new_h / 2) - center[1]
+    
+    deskewed = cv2.warpAffine(
+        gray_image,
+        rot_mat,
+        (new_w, new_h),
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=255
+    )
+    return deskewed
+
+
+def denoise_image(gray_image: np.ndarray) -> np.ndarray:
+    """
+    Apply bilateral filter to smooth noise/paper grain while keeping diagram edges sharp.
+    """
+    return cv2.bilateralFilter(gray_image, d=7, sigmaColor=45, sigmaSpace=45)
+
+
+def apply_clahe(gray_image: np.ndarray, clip_limit: float = 2.0, grid_size: Tuple[int, int] = (8, 8)) -> np.ndarray:
+    """
+    Apply Contrast Limited Adaptive Histogram Equalization (CLAHE) for even contrast.
+    """
+    clahe = cv2.createCLAHE(clipLimit=clip_limit, tileGridSize=grid_size)
+    return clahe.apply(gray_image)
+
+
+def normalize_background(gray_image: np.ndarray) -> np.ndarray:
+    """
+    Normalize non-uniform illumination and shadows (common in smartphone photos of sketches).
+    Uses morphological closing to estimate background surface and divides it out.
+    """
+    kernel_size = max(25, int(min(gray_image.shape[:2]) * 0.05))
+    if kernel_size % 2 == 0:
+        kernel_size += 1
+    
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (kernel_size, kernel_size))
+    background = cv2.morphologyEx(gray_image, cv2.MORPH_CLOSE, kernel)
+    
+    # Division normalization to flatten lighting variations
+    normalized = cv2.divide(gray_image, background, scale=255)
+    return normalized
+
+
+def clean_image(
+    image_input: Union[str, Path, bytes, np.ndarray],
+    enable_deruling: bool = True
+) -> np.ndarray:
+    """
+    Full preprocessing pipeline:
+    1. Load image & convert to grayscale
+    2. Deskew via Hough Line Transform rotation correction
+    3. Deruling (notebook line removal & inpainting) if enabled
+    4. Denoise with edge-preserving bilateral filtering
+    5. CLAHE contrast normalization
+    6. Background illumination flattening
+    
+    Returns:
+        np.ndarray: Cleaned, deskewed, high-contrast grayscale image.
+    """
+    # 1. Load image
+    raw = load_image(image_input)
+    
+    # Convert to grayscale
+    if len(raw.shape) == 3 and raw.shape[2] == 3:
+        gray = cv2.cvtColor(raw, cv2.COLOR_BGR2GRAY)
+    else:
+        gray = raw.copy()
+        
+    # 2. Deskew using Hough Line Transform
+    skew_angle = estimate_skew_angle(gray)
+    deskewed = deskew_image(gray, skew_angle)
+    
+    # 3. Deruling line removal
+    if enable_deruling:
+        deruled = remove_ruling(deskewed, enabled=True)
+    else:
+        deruled = deskewed
+        
+    # 4. Denoise
+    denoised = denoise_image(deruled)
+    
+    # 5. CLAHE contrast normalization
+    contrast_norm = apply_clahe(denoised, clip_limit=2.0)
+    
+    # 6. Normalize uneven illumination / shadow gradients
+    cleaned = normalize_background(contrast_norm)
+    
+    return cleaned

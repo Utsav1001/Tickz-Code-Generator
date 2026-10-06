@@ -1,0 +1,11 @@
+sketch_name,paper_type,compile_success,compile_attempt,extraction_retries,compile_retries,structural_match_rate_pct,matched_template,similarity_score,elapsed_seconds,job_id
+plain_sample_1.png,plain,yes,1,3,0,100.0,flowchart,0.7862,11.18,6e907a06-cfc6-4c4f-8f12-d09023c1893f
+plain_sample_2.png,plain,yes,1,3,0,100.0,flowchart,0.7862,5.95,4d715b9b-d2bc-4788-b603-93aa06b7c4d1
+plain_sample_3.png,plain,yes,1,3,0,100.0,flowchart,0.7862,28.6,a4e31788-0e84-4e05-9412-ba7780c0af07
+plain_sample_4.png,plain,yes,1,3,0,100.0,flowchart,0.7862,19.49,7eb518f4-59be-4ee1-8c09-3320b4f3a5dc
+plain_sample_5.png,plain,yes,1,3,0,100.0,flowchart,0.7862,17.46,38aac9ef-afc9-4e40-a1b7-37cb8493d478
+ruled_sample_1.png,ruled,yes,1,3,0,100.0,flowchart,0.7862,17.56,ed8572e3-196d-4bcc-9b5e-3b411b287988
+ruled_sample_2.png,ruled,yes,1,3,0,100.0,flowchart,0.7862,19.78,18dc806d-79db-4952-9513-6aca5baea4aa
+ruled_sample_3.png,ruled,yes,1,3,0,100.0,flowchart,0.7862,16.46,84494b7c-042d-4fee-85d8-bfe0f292cd0e
+ruled_sample_4.png,ruled,yes,1,3,0,100.0,flowchart,0.7862,15.92,248ce280-200b-451d-ab9d-c0aabb7bc552
+ruled_sample_5.png,ruled,yes,1,3,0,100.0,flowchart,0.7862,18.1,6e1980cb-0c0c-481a-8c39-1267367cba67
