@@ -41,75 +41,58 @@ def generate_vector_svg_from_structure(
             adj_in[tgt].append(src)
             edge_map[(src, tgt)] = e.label
 
-    # 1. Topological Spine Extraction
-    root_candidates = [nid for nid, in_nodes in adj_in.items() if not in_nodes]
-    current = root_candidates[0] if root_candidates else str(struct.nodes[0].id)
+    # 1. Topological Spine vs Side Column Classification
+    positions = [n.approx_position for n in struct.nodes if n.approx_position]
+    x_base = positions[0].x if positions else 300.0
 
-    spine = []
-    side_nodes = []
-    visited = set()
-
-    def is_lateral_candidate(curr_id: str, cand_id: str) -> bool:
-        curr_n = nodes_by_id[curr_id]
-        cand_n = nodes_by_id[cand_id]
-        lbl = (edge_map.get((curr_id, cand_id)) or "").lower()
-        if lbl in ["no", "false", "err", "error", "0", "fail"]:
-            return True
-        if cand_n.approx_position and curr_n.approx_position:
-            dx = cand_n.approx_position.x - curr_n.approx_position.x
-            if dx > 80:
-                return True
-        cand_targets = adj_out.get(cand_id, [])
-        for ct in cand_targets:
-            if ct in spine or ct == curr_id:
-                return True
-        return False
-
-    while current and current not in visited:
-        spine.append(current)
-        visited.add(current)
-        candidates = [t for t in adj_out.get(current, []) if t not in visited]
-        if not candidates:
-            break
-
-        chosen = None
-        for c in candidates:
-            if is_lateral_candidate(current, c):
-                if c not in side_nodes:
-                    side_nodes.append(c)
-            elif chosen is None:
-                chosen = c
-            else:
-                if c not in side_nodes:
-                    side_nodes.append(c)
-        current = chosen
+    spine_candidates = []
+    side_candidates = []
 
     for n in struct.nodes:
         nid = str(n.id)
-        if nid not in visited and nid not in side_nodes:
-            side_nodes.append(nid)
+        if n.approx_position and (n.approx_position.x - x_base > 100):
+            side_candidates.append(nid)
+        else:
+            spine_candidates.append(nid)
+
+    # Sort spine nodes along vertical flow by Y coordinate
+    spine = sorted(
+        spine_candidates,
+        key=lambda nid: (nodes_by_id[nid].approx_position.y if nodes_by_id[nid].approx_position else 0.0)
+    )
+
+    # Sort side nodes by Y coordinate
+    side_nodes = sorted(
+        side_candidates,
+        key=lambda nid: (nodes_by_id[nid].approx_position.y if nodes_by_id[nid].approx_position else 0.0)
+    )
 
     # 2. Layout coordinates calculation
-    cx = 220
-    bw = 176
-    bh = 46
-    v_gap = 100
+    cx = 240
+    bw = 180
+    bh = 50
+    v_gap = 105
 
     coords = {}
     for i, nid in enumerate(spine):
         coords[nid] = (cx, 60 + i * v_gap)
 
-    x_side = 460
+    x_side = 470
+    placed_side_parents = {}
     for nid in side_nodes:
         parents = adj_in.get(nid, [])
-        parent_y = coords.get(parents[0], (cx, 60))[1] if parents else (60 + len(spine) * v_gap)
-        coords[nid] = (x_side, parent_y)
+        parent_id = parents[0] if parents else spine[-1]
+        if parent_id in placed_side_parents:
+            prev_y = coords[placed_side_parents[parent_id]][1]
+            coords[nid] = (x_side, prev_y + v_gap)
+        else:
+            parent_y = coords.get(parent_id, (cx, 60))[1]
+            coords[nid] = (x_side, parent_y)
+        placed_side_parents[parent_id] = nid
 
     total_height = max(min_height, max((y for _, y in coords.values()), default=400) + 90)
 
     # 3. Build SVG Elements
-    svg_elements = []
-
     # Defs: arrow markers & shadow
     svg_defs = """  <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -137,22 +120,51 @@ def generate_vector_svg_from_structure(
         tx, ty = coords[tgt]
         lbl = html.escape(e.label or "")
 
-        # Feedback loop check (target is higher than source in spine)
-        is_loop = (src in spine_index and tgt in spine_index and spine_index[tgt] < spine_index[src]) or (src in side_nodes and tgt in spine_index and spine_index[tgt] <= spine_index.get(adj_in.get(src, [spine[-1]])[0], len(spine)))
+        if src in spine_index and tgt in spine_index:
+            s_idx = spine_index[src]
+            t_idx = spine_index[tgt]
+            
+            if t_idx == s_idx + 1:
+                # Direct sequential downward flow
+                edge_elements.append(f'  <line x1="{sx}" y1="{sy + bh//2}" x2="{tx}" y2="{ty - bh//2}" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
+                if lbl:
+                    edge_elements.append(f'  <text x="{sx + 14}" y="{(sy + ty)//2}" font-size="12" fill="#5A5A5A" font-weight="600">{lbl}</text>')
+            elif t_idx > s_idx + 1:
+                # Forward bypass jumping past intermediate nodes (route around right side)
+                bx = sx + bw//2 + 55
+                path_d = f"M {sx + bw//2} {sy} L {bx} {sy} L {bx} {ty} L {tx + bw//2} {ty}"
+                edge_elements.append(f'  <path d="{path_d}" fill="none" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
+                if lbl:
+                    edge_elements.append(f'  <text x="{sx + bw//2 + 15}" y="{sy - 8}" font-size="12" fill="#5A5A5A" font-weight="600">{lbl}</text>')
+            else:
+                # Feedback loop / self-loop jumping upward (route around left side)
+                lx = sx - bw//2 - 45
+                path_d = f"M {sx - bw//2} {sy} L {lx} {sy} L {lx} {ty} L {tx - bw//2} {ty}"
+                edge_elements.append(f'  <path d="{path_d}" fill="none" stroke="#CC79A7" stroke-width="2" marker-end="url(#loop-arrow)" />')
+                if lbl:
+                    edge_elements.append(f'  <text x="{lx + 6}" y="{ty - 8}" font-size="12" fill="#7a2a5e" font-weight="600">{lbl}</text>')
 
-        if is_loop:
-            # Orthogonal feedback loop: upward from source top/right, over and into target right side
-            path_d = f"M {sx} {sy - bh//2} L {sx} {ty} L {tx + bw//2} {ty}"
-            edge_elements.append(f'  <path d="{path_d}" fill="none" stroke="#CC79A7" stroke-width="2" marker-end="url(#loop-arrow)" />')
-            if lbl:
-                edge_elements.append(f'  <text x="{sx - 35}" y="{ty - 8}" font-size="12" fill="#7a2a5e" font-weight="600">{lbl}</text>')
         elif src in spine and tgt in side_nodes:
-            # Lateral branch: from spine right edge to side node left edge
+            # Lateral branch to side node
             edge_elements.append(f'  <line x1="{sx + bw//2}" y1="{sy}" x2="{tx - bw//2}" y2="{ty}" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
             if lbl:
                 edge_elements.append(f'  <text x="{sx + bw//2 + 18}" y="{sy - 8}" font-size="12" fill="#5A5A5A" font-weight="600">{lbl}</text>')
+
+        elif src in side_nodes and tgt in spine_index:
+            # Side node connecting back to spine
+            s_parent = adj_in.get(src, [spine[-1]])[0]
+            p_idx = spine_index.get(s_parent, len(spine))
+            t_idx = spine_index[tgt]
+            if t_idx <= p_idx:
+                path_d = f"M {sx} {sy - bh//2} L {sx} {ty} L {tx + bw//2} {ty}"
+                edge_elements.append(f'  <path d="{path_d}" fill="none" stroke="#CC79A7" stroke-width="2" marker-end="url(#loop-arrow)" />')
+            else:
+                path_d = f"M {sx} {sy + bh//2} L {sx} {ty} L {tx + bw//2} {ty}"
+                edge_elements.append(f'  <path d="{path_d}" fill="none" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
+            if lbl:
+                edge_elements.append(f'  <text x="{sx - 35}" y="{ty - 8}" font-size="12" fill="#7a2a5e" font-weight="600">{lbl}</text>')
+
         else:
-            # Normal vertical or forward flow
             edge_elements.append(f'  <line x1="{sx}" y1="{sy + bh//2}" x2="{tx}" y2="{ty - bh//2}" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
             if lbl:
                 edge_elements.append(f'  <text x="{sx + 14}" y="{(sy + ty)//2}" font-size="12" fill="#5A5A5A" font-weight="600">{lbl}</text>')
@@ -162,31 +174,40 @@ def generate_vector_svg_from_structure(
     for nid, (x, y) in coords.items():
         n = nodes_by_id[nid]
         ntype = (n.type or "process").lower()
-        lbl = html.escape(n.label or "")
+
+        lines = [html.escape(l.strip()) for l in (n.label or "").splitlines() if l.strip()]
+        if not lines:
+            lines = [""]
+        if len(lines) == 1:
+            text_svg = f'<text x="{x}" y="{y + 5}" text-anchor="middle" font-size="13" font-weight="500">{lines[0]}</text>'
+        else:
+            start_y = y - (len(lines) - 1) * 8
+            tspans = "\n".join(f'    <tspan x="{x}" dy="{16 if i > 0 else 0}">{line}</tspan>' for i, line in enumerate(lines))
+            text_svg = f'<text x="{x}" y="{start_y}" text-anchor="middle" font-size="12" font-weight="500">\n{tspans}\n  </text>'
 
         if ntype in ["start", "end", "terminal"]:
             node_elements.append(
                 f'  <rect x="{x - bw//2}" y="{y - bh//2}" width="{bw}" height="{bh}" rx="23" ry="23" fill="#e8f6f2" stroke="#009E73" stroke-width="1.8" filter="url(#shadow)"/>\n'
-                f'  <text x="{x}" y="{y + 5}" text-anchor="middle" font-size="13.5" font-weight="600" fill="#004d38">{lbl}</text>'
+                f'  {text_svg}'
             )
         elif ntype in ["decision", "condition", "diamond", "rhombus"]:
             dw, dh = 72, 38
             pts = f"{x},{y - dh} {x + dw},{y} {x},{y + dh} {x - dw},{y}"
             node_elements.append(
                 f'  <polygon points="{pts}" fill="#fdf5e6" stroke="#E69F00" stroke-width="2" filter="url(#shadow)"/>\n'
-                f'  <text x="{x}" y="{y + 5}" text-anchor="middle" font-size="13" font-weight="600" fill="#7a4e00">{lbl}</text>'
+                f'  {text_svg}'
             )
         elif ntype in ["io", "input", "output", "parallelogram"]:
             slant = 14
             pts = f"{x - bw//2 + slant},{y - bh//2} {x + bw//2 + slant},{y - bh//2} {x + bw//2 - slant},{y + bh//2} {x - bw//2 - slant},{y + bh//2}"
             node_elements.append(
                 f'  <polygon points="{pts}" fill="#e6f1f8" stroke="#0072B2" stroke-width="1.8" filter="url(#shadow)"/>\n'
-                f'  <text x="{x}" y="{y + 5}" text-anchor="middle" font-size="13" font-weight="500" fill="#00395a">{lbl}</text>'
+                f'  {text_svg}'
             )
         else:  # default process
             node_elements.append(
                 f'  <rect x="{x - bw//2}" y="{y - bh//2}" width="{bw}" height="{bh}" rx="6" ry="6" fill="#e6f1f8" stroke="#0072B2" stroke-width="1.8" filter="url(#shadow)"/>\n'
-                f'  <text x="{x}" y="{y + 5}" text-anchor="middle" font-size="13" font-weight="500" fill="#00395a">{lbl}</text>'
+                f'  {text_svg}'
             )
 
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {total_height}" width="100%" height="100%" style="background:#ffffff; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">

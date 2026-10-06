@@ -26,6 +26,11 @@ def escape_latex_text(text: str) -> str:
     for char, rep in replacements:
         pattern = r"(?<!\\)" + re.escape(char)
         escaped = re.sub(pattern, rep, escaped)
+
+    # Format multi-line labels with LaTeX linebreaks for centered text
+    if "\n" in escaped:
+        escaped = " \\\\ ".join(line.strip() for line in escaped.splitlines() if line.strip())
+
     return escaped
 
 
@@ -67,56 +72,31 @@ def build_dynamic_tikz_from_structure(
             adj_in[tgt].append(src)
             edge_map[(src, tgt)] = e.label
 
-    # 1. Topological Spine Extraction
-    # Identify root node (in-degree 0 or first node)
-    root_candidates = [nid for nid, in_nodes in adj_in.items() if not in_nodes]
-    current = root_candidates[0] if root_candidates else str(struct.nodes[0].id)
-    
-    spine = []
-    side_nodes = []
-    visited = set()
+    # 1. Topological Spine vs Side Column Classification
+    positions = [n.approx_position for n in struct.nodes if n.approx_position]
+    x_base = positions[0].x if positions else 300.0
 
-    def is_lateral_candidate(curr_id: str, cand_id: str) -> bool:
-        curr_n = nodes_by_id[curr_id]
-        cand_n = nodes_by_id[cand_id]
-        lbl = (edge_map.get((curr_id, cand_id)) or "").lower()
-        if lbl in ["no", "false", "err", "error", "0", "fail"]:
-            return True
-        if cand_n.approx_position and curr_n.approx_position:
-            dx = cand_n.approx_position.x - curr_n.approx_position.x
-            if dx > 80:
-                return True
-        # Check if candidate loops back to an ancestor in the spine
-        cand_targets = adj_out.get(cand_id, [])
-        for ct in cand_targets:
-            if ct in spine or ct == curr_id:
-                return True
-        return False
+    spine_candidates = []
+    side_candidates = []
 
-    while current and current not in visited:
-        spine.append(current)
-        visited.add(current)
-        candidates = [t for t in adj_out.get(current, []) if t not in visited]
-        if not candidates:
-            break
-            
-        chosen = None
-        for c in candidates:
-            if is_lateral_candidate(current, c):
-                if c not in side_nodes:
-                    side_nodes.append(c)
-            elif chosen is None:
-                chosen = c
-            else:
-                if c not in side_nodes:
-                    side_nodes.append(c)
-        current = chosen
-
-    # Any remaining unvisited nodes become side branches
     for n in struct.nodes:
         nid = str(n.id)
-        if nid not in visited and nid not in side_nodes:
-            side_nodes.append(nid)
+        if n.approx_position and (n.approx_position.x - x_base > 100):
+            side_candidates.append(nid)
+        else:
+            spine_candidates.append(nid)
+
+    # Sort spine nodes along vertical flow by Y coordinate
+    spine = sorted(
+        spine_candidates,
+        key=lambda nid: (nodes_by_id[nid].approx_position.y if nodes_by_id[nid].approx_position else 0.0)
+    )
+
+    # Sort side nodes by Y coordinate
+    side_nodes = sorted(
+        side_candidates,
+        key=lambda nid: (nodes_by_id[nid].approx_position.y if nodes_by_id[nid].approx_position else 0.0)
+    )
 
     # 2. Dynamic Node Definitions
     tikz_nodes = []
@@ -127,29 +107,63 @@ def build_dynamic_tikz_from_structure(
         pos = "" if i == 0 else f", below={vertical_sep}cm of {spine[i-1]}"
         tikz_nodes.append(f"  \\node[{style}{pos}] ({nid}) {{{label}}};")
 
+    placed_side_parents = {}
     for nid in side_nodes:
         n = nodes_by_id[nid]
         style = get_shape_style(n.type)
         label = escape_latex_text(n.label)
         parents = adj_in.get(nid, [])
         parent_id = parents[0] if parents else spine[-1]
-        tikz_nodes.append(f"  \\node[{style}, right={horizontal_sep}cm of {parent_id}] ({nid}) {{{label}}};")
+        
+        if parent_id in placed_side_parents:
+            prev_side_id = placed_side_parents[parent_id]
+            tikz_nodes.append(f"  \\node[{style}, below={vertical_sep}cm of {prev_side_id}] ({nid}) {{{label}}};")
+        else:
+            tikz_nodes.append(f"  \\node[{style}, right={horizontal_sep}cm of {parent_id}] ({nid}) {{{label}}};")
+        placed_side_parents[parent_id] = nid
 
     # 3. Dynamic Edge Wiring & Feedback Loop Routing
     spine_index = {nid: i for i, nid in enumerate(spine)}
     tikz_edges = []
+
     for e in struct.edges:
         src = str(e.from_id)
         tgt = str(e.to_id)
         lbl_str = f" node[midway, above, elabel] {{{escape_latex_text(e.label)}}}" if e.label else ""
         
-        # Detect loops (arrow pointing up to earlier node in spine)
-        is_loop = (src in spine_index and tgt in spine_index and spine_index[tgt] < spine_index[src]) or (src in side_nodes and tgt in spine_index and spine_index[tgt] <= spine_index.get(adj_in.get(src, [spine[-1]])[0], len(spine)))
-        if is_loop:
-            # Orthogonal loop arrow
-            tikz_edges.append(f"  \\draw[loop] ({src}.north) |- ({tgt}.east){lbl_str};")
+        if src in spine_index and tgt in spine_index:
+            s_idx = spine_index[src]
+            t_idx = spine_index[tgt]
+            
+            if t_idx == s_idx + 1:
+                # Direct sequential downward flow
+                f_lbl = f" node[midway, right, elabel] {{{escape_latex_text(e.label)}}}" if e.label else ""
+                tikz_edges.append(f"  \\draw[flow] ({src}) -- ({tgt}){f_lbl};")
+            elif t_idx > s_idx + 1:
+                # Forward bypass jumping past intermediate nodes (route around right side)
+                bp_lbl = f" node[pos=0.15, above, elabel] {{{escape_latex_text(e.label)}}}" if e.label else ""
+                tikz_edges.append(f"  \\draw[flow] ({src}.east) -- ++(1.8cm, 0) |- ({tgt}.north){bp_lbl};")
+            else:
+                # Feedback loop / self-loop jumping upward (route around left side)
+                lp_lbl = f" node[pos=0.15, above, elabel] {{{escape_latex_text(e.label)}}}" if e.label else ""
+                tikz_edges.append(f"  \\draw[loop] ({src}.west) -- ++(-1.2cm, 0) |- ({tgt}.west){lp_lbl};")
+                
         elif src in spine and tgt in side_nodes:
-            tikz_edges.append(f"  \\draw[flow] ({src}) -- ({tgt}){lbl_str};")
+            # Spine branching to side node
+            tikz_edges.append(f"  \\draw[flow] ({src}.east) -- ({tgt}.west){lbl_str};")
+            
+        elif src in side_nodes and tgt in spine_index:
+            # Side node reconnecting to spine
+            s_parent = adj_in.get(src, [spine[-1]])[0]
+            p_idx = spine_index.get(s_parent, len(spine))
+            t_idx = spine_index[tgt]
+            if t_idx <= p_idx:
+                # Loop back up to ancestor
+                tikz_edges.append(f"  \\draw[loop] ({src}.north) |- ({tgt}.east){lbl_str};")
+            else:
+                # Merge down into spine
+                tikz_edges.append(f"  \\draw[flow] ({src}.south) |- ({tgt}.east){lbl_str};")
+                
         else:
             flow_lbl = f" node[midway, right, elabel] {{{escape_latex_text(e.label)}}}" if e.label else ""
             tikz_edges.append(f"  \\draw[flow] ({src}) -- ({tgt}){flow_lbl};")
