@@ -7,8 +7,7 @@ from pathlib import Path
 from typing import Tuple, Optional, Dict, Any
 
 from ..config import settings
-from .edit_planner import plan_edits
-from .template_editor import apply_operations
+from .template_editor import build_dynamic_tikz_from_structure
 
 VENDOR_TEMPLATES_DIR = Path(__file__).resolve().parent.parent.parent.parent / "vendor" / "opentikz" / "templates"
 
@@ -243,19 +242,16 @@ def compile_and_self_correct(job_id: str, max_attempts: int = 3) -> Dict[str, An
             
         else:
             last_error_log = log_msg
-            # Self-correction: ask edit_planner to fix error
+            # Self-correction: regenerate dynamic TikZ from validated structure
             if attempt < max_attempts:
-                # Add compiler error feedback to structure context
-                structure_data_with_feedback = dict(structure_data)
-                structure_data_with_feedback["compiler_error_feedback"] = (
-                    f"Previous generated.tex failed LaTeX compilation on attempt {attempt} with error:\n{log_msg}\n"
-                    "Please modify the operations to fix all syntax or macro errors."
-                )
-                
-                new_operations = plan_edits(structure_data_with_feedback, edit_contract)
-                new_tex = apply_operations(tex_file, new_operations)
-                with open(tex_path, "w", encoding="utf-8") as f:
-                    f.write(new_tex)
+                try:
+                    from ..schemas.structure import DiagramStructure
+                    struct_obj = DiagramStructure.model_validate(structure_data)
+                    new_tex = build_dynamic_tikz_from_structure(struct_obj)
+                    with open(tex_path, "w", encoding="utf-8") as f:
+                        f.write(new_tex)
+                except Exception:
+                    pass
 
     # If all retries fail
     error_log_path = job_dir / "error.log"

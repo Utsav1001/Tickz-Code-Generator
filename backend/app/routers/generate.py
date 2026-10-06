@@ -6,8 +6,7 @@ from fastapi.responses import PlainTextResponse
 from ..config import settings
 from ..schemas.structure import DiagramStructure
 from ..services.template_match import match_template
-from ..services.edit_planner import plan_edits
-from ..services.template_editor import apply_operations, build_dynamic_tikz_from_structure
+from ..services.template_editor import build_dynamic_tikz_from_structure
 
 router = APIRouter(tags=["generate"])
 
@@ -63,27 +62,15 @@ def generate_tikz_code(job_id: str):
     # Parse validated structure
     struct_obj = DiagramStructure.model_validate(structure_data)
 
-    # 1. Plan edits
-    meta_data = {}
-    if meta_file and meta_file.exists():
-        with open(meta_file, "r", encoding="utf-8") as f:
-            meta_data = json.load(f)
-    edit_contract = meta_data.get("edit_contract", {})
-    operations = plan_edits(structure_data, edit_contract)
-    
-    op_path = job_dir / "operations.json"
-    with open(op_path, "w", encoding="utf-8") as f:
-        json.dump(operations.model_dump(), f, indent=2)
+    # Dynamic TikZ generation directly from DiagramStructure
+    final_tex = build_dynamic_tikz_from_structure(struct_obj)
 
-    # 2. Dynamic TikZ generation for flowcharts/system diagrams
-    if template_name in ["flowchart", "system-block-diagram"] or len(struct_obj.nodes) > 0:
-        final_tex = build_dynamic_tikz_from_structure(struct_obj)
-    elif tex_file and tex_file.exists():
-        final_tex = apply_operations(tex_file, operations)
-    else:
-        final_tex = build_dynamic_tikz_from_structure(struct_obj)
+    # Clean up obsolete operations.json if present
+    legacy_op_path = job_dir / "operations.json"
+    if legacy_op_path.exists():
+        legacy_op_path.unlink()
 
-    # 3. Save generated.tex
+    # Save generated.tex
     gen_tex_path = job_dir / "generated.tex"
     with open(gen_tex_path, "w", encoding="utf-8") as f:
         f.write(final_tex)
@@ -92,7 +79,8 @@ def generate_tikz_code(job_id: str):
         "job_id": job_id,
         "template": template_name,
         "similarity_score": match_data.get("similarity_score", 1.0),
-        "operations": operations.model_dump(),
+        "nodes_count": len(struct_obj.nodes),
+        "edges_count": len(struct_obj.edges),
         "tex": final_tex,
         "tex_path": str(gen_tex_path)
     }

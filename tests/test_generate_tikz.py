@@ -36,25 +36,23 @@ def main():
         assert res.status_code == 200, f"Generation failed for {job_id}: {res.text}"
         data = res.json()
         
-        # Verify generated.tex and operations.json exist on disk
+        # Verify generated.tex exists on disk
         tex_path = job_dir / "generated.tex"
-        op_path = job_dir / "operations.json"
         assert tex_path.exists(), f"generated.tex missing in {job_dir}"
-        assert op_path.exists(), f"operations.json missing in {job_dir}"
         
         tex_content = data["tex"]
-        op_count = len(data["operations"].get("operations", []))
+        nodes_count = data.get("nodes_count", 0)
         
         generated_results.append({
             "job_id": job_id,
             "filename": filename,
             "template": data["template"],
-            "op_count": op_count,
+            "nodes_count": nodes_count,
             "tex": tex_content,
             "tex_path": str(tex_path)
         })
         
-        print(f"[{filename:18s}] -> Generated TikZ ({op_count} ops) | Saved: {tex_path.name}")
+        print(f"[{filename:18s}] -> Generated Dynamic TikZ ({nodes_count} nodes) | Saved: {tex_path.name}")
 
     print("\n" + "=" * 80)
     print(f"ALL {len(generated_results)} SAMPLES GENERATED COMPILABLE TIKZ CODE SUCCESSFULLY!")
