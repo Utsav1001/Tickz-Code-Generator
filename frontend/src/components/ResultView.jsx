@@ -25,6 +25,19 @@ export function ResultView({ job, onReset }) {
     document.body.removeChild(a);
   };
 
+  const resolveFileUrl = (url, fallbackFilename) => {
+    if (!url || typeof url !== 'string' || url.includes('supabase.co')) {
+      return `/storage/${job.job_id}/${fallbackFilename}`;
+    }
+    return url;
+  };
+
+  const originalSrc = resolveFileUrl(job.original_url, 'original.png');
+  const cleanedSrc = resolveFileUrl(job.cleaned_url, 'cleaned.png');
+  const svgSrc = resolveFileUrl(job.svg_url, 'output.svg');
+  const pdfSrc = resolveFileUrl(job.pdf_url, 'output.pdf');
+  const texSrc = resolveFileUrl(job.tex_url, 'generated.tex');
+
   const isSuccess = job.status === 'done';
   const isReview = job.status === 'needs_manual_review';
 
@@ -56,15 +69,15 @@ export function ResultView({ job, onReset }) {
 
           <button
             className="btn btn-outline"
-            onClick={() => handleDownload(job.tex_url, `${job.job_id}.tex`)}
-            disabled={!job.tex_url}
+            onClick={() => handleDownload(texSrc, `${job.job_id}.tex`)}
+            disabled={!job.tex_url && !job.tex_content}
           >
             ⬇ .tex
           </button>
 
           <button
             className="btn btn-outline"
-            onClick={() => handleDownload(job.pdf_url, `${job.job_id}.pdf`)}
+            onClick={() => handleDownload(pdfSrc, `${job.job_id}.pdf`)}
             disabled={!job.pdf_url}
           >
             ⬇ .pdf
@@ -72,8 +85,8 @@ export function ResultView({ job, onReset }) {
 
           <button
             className="btn btn-primary"
-            onClick={() => handleDownload(job.svg_url, `${job.job_id}.svg`)}
-            disabled={!job.svg_url}
+            onClick={() => handleDownload(svgSrc, `${job.job_id}.svg`)}
+            disabled={!job.svg_url && !job.svg_content}
           >
             ⬇ .svg
           </button>
@@ -102,7 +115,7 @@ export function ResultView({ job, onReset }) {
               <span className="card-icon">📷</span>
               <span className="card-title">Hand-Drawn Sketch</span>
             </div>
-            {job.cleaned_url && (
+            {cleanedSrc && (
               <div className="pill-toggle">
                 <button
                   className={`toggle-btn ${!showCleaned ? 'active' : ''}`}
@@ -122,9 +135,14 @@ export function ResultView({ job, onReset }) {
 
           <div className="img-container">
             <img
-              src={showCleaned && job.cleaned_url ? job.cleaned_url : job.original_url}
+              src={showCleaned && cleanedSrc ? cleanedSrc : originalSrc}
               alt="Hand-drawn diagram sketch"
               className="preview-img"
+              onError={(e) => {
+                if (e.target.src !== originalSrc) {
+                  e.target.src = originalSrc;
+                }
+              }}
             />
           </div>
         </div>
@@ -161,8 +179,8 @@ export function ResultView({ job, onReset }) {
                     className="rendered-svg-target"
                     dangerouslySetInnerHTML={{ __html: job.svg_content }}
                   />
-                ) : job.svg_url ? (
-                  <img src={job.svg_url} alt="Rendered OpenTikZ SVG" className="rendered-svg-img" />
+                ) : svgSrc ? (
+                  <img src={svgSrc} alt="Rendered OpenTikZ SVG" className="rendered-svg-img" />
                 ) : (
                   <div className="empty-placeholder">SVG preview generating...</div>
                 )}

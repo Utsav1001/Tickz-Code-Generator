@@ -94,7 +94,11 @@ def save_job_file(
 
 
 def get_job_file_url(job_id: str, filename: str) -> str:
-    """Get the URL for a job file (Supabase public URL if enabled, else local /storage/ URL)."""
+    """Get the URL for a job file (prioritizes local /storage/ URL for reliable rendering)."""
+    local_path = settings.storage_dir / job_id / filename
+    if local_path.exists():
+        return f"/storage/{job_id}/{filename}"
+
     client = get_supabase_client()
     if client:
         try:

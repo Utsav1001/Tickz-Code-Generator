@@ -550,10 +550,19 @@ input:checked + .slider:before {
 
 .rendered-svg-target {
   width: 100%;
-  max-width: 500px;
+  max-width: 520px;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.rendered-svg-target svg,
+.rendered-svg-img {
+  width: 100%;
+  height: auto;
+  max-height: 520px;
+  display: block;
+  object-fit: contain;
 }
 
 .code-viewer-wrapper {
