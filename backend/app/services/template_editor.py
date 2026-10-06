@@ -76,6 +76,23 @@ def build_dynamic_tikz_from_structure(
     side_nodes = []
     visited = set()
 
+    def is_lateral_candidate(curr_id: str, cand_id: str) -> bool:
+        curr_n = nodes_by_id[curr_id]
+        cand_n = nodes_by_id[cand_id]
+        lbl = (edge_map.get((curr_id, cand_id)) or "").lower()
+        if lbl in ["no", "false", "err", "error", "0", "fail"]:
+            return True
+        if cand_n.approx_position and curr_n.approx_position:
+            dx = cand_n.approx_position.x - curr_n.approx_position.x
+            if dx > 80:
+                return True
+        # Check if candidate loops back to an ancestor in the spine
+        cand_targets = adj_out.get(cand_id, [])
+        for ct in cand_targets:
+            if ct in spine or ct == curr_id:
+                return True
+        return False
+
     while current and current not in visited:
         spine.append(current)
         visited.add(current)
@@ -83,27 +100,17 @@ def build_dynamic_tikz_from_structure(
         if not candidates:
             break
             
-        chosen = candidates[0]
-        # If node has multiple branches, choose vertical spine target, push lateral branch to side_nodes
-        if len(candidates) > 1:
-            for c in candidates:
-                c_node = nodes_by_id[c]
-                curr_node = nodes_by_id[current]
-                # If target is to the right or edge is 'no'/'false', treat as lateral branch
-                lbl = (edge_map.get((current, c)) or "").lower()
-                is_lateral = False
-                if c_node.approx_position and curr_node.approx_position:
-                    if c_node.approx_position.x - curr_node.approx_position.x > 120:
-                        is_lateral = True
-                if lbl in ["no", "false", "err", "error"]:
-                    is_lateral = True
-                    
-                if is_lateral:
-                    if c not in side_nodes:
-                        side_nodes.append(c)
-                else:
-                    chosen = c
-        current = chosen if chosen not in side_nodes else (candidates[0] if candidates[0] not in side_nodes else None)
+        chosen = None
+        for c in candidates:
+            if is_lateral_candidate(current, c):
+                if c not in side_nodes:
+                    side_nodes.append(c)
+            elif chosen is None:
+                chosen = c
+            else:
+                if c not in side_nodes:
+                    side_nodes.append(c)
+        current = chosen
 
     # Any remaining unvisited nodes become side branches
     for n in struct.nodes:
