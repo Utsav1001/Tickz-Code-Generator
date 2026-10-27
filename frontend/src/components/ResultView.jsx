@@ -1,6 +1,26 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import Editor from '@monaco-editor/react';
 import { BlurFade } from '@/components/ui/blur-fade';
-import { Check, Copy, Download, Code, FileText, Image as ImageIcon, Camera, Layers, Info } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Download,
+  Code,
+  FileText,
+  Image as ImageIcon,
+  Camera,
+  Layers,
+  AlertTriangle,
+  AlertCircle,
+  HelpCircle,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
+  Play,
+  Loader2,
+  FileQuestion,
+  Columns
+} from 'lucide-react';
 
 // Helper to convert SVG content or URL to a high-resolution PNG using HTML5 Canvas
 function downloadSvgAsPng(svgContent, svgUrl, filename) {
@@ -16,7 +36,6 @@ function downloadSvgAsPng(svgContent, svgUrl, filename) {
 
       img.onload = () => {
         try {
-          // Render at 2x scale for crisp diagram lines and text
           const scale = 2;
           const width = (img.naturalWidth || 600) * scale;
           const height = (img.naturalHeight || 800) * scale;
@@ -26,7 +45,6 @@ function downloadSvgAsPng(svgContent, svgUrl, filename) {
           canvas.height = height;
           const ctx = canvas.getContext('2d');
 
-          // Clean opaque white background
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(0, 0, width, height);
           ctx.drawImage(img, 0, 0, width, height);
@@ -78,19 +96,462 @@ function downloadSvgAsPng(svgContent, svgUrl, filename) {
   });
 }
 
-export function ResultView({ job, onReset }) {
-  const [activeTab, setActiveTab] = useState('svg'); // 'svg' | 'tex'
+/**
+ * Empty State: Displayed when results view is mounted before any job is uploaded.
+ */
+export function ResultEmptyState({ onReset }) {
+  return (
+    <BlurFade duration={0.35} blur="4px">
+      <div className="max-w-xl mx-auto my-12 p-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 shadow-lg text-center backdrop-blur-sm">
+        <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-sky-50 dark:bg-sky-950/60 border border-sky-200 dark:border-sky-800 flex items-center justify-center text-sky-600 dark:text-sky-400 shadow-sm">
+          <FileQuestion className="w-7 h-7" />
+        </div>
+        <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100 mb-1.5">
+          No Diagram Compiled Yet
+        </h2>
+        <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed mb-6 font-mono">
+          Upload a hand-drawn diagram sketch or whiteboard photo to run autonomous OpenCV deskewing, VLM topological graph extraction, and standalone LaTeX TikZ compilation.
+        </p>
+        <button
+          type="button"
+          onClick={onReset}
+          className="btn btn-primary px-5 py-2.5 text-xs font-semibold shadow-md active:scale-95 inline-flex items-center gap-2"
+        >
+          <span>+ Upload New Sketch</span>
+        </button>
+        <div className="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-center gap-3 text-[11px] font-mono text-slate-400 dark:text-slate-500">
+          <span>OpenCV Deruling</span>
+          <span>&bull;</span>
+          <span>pgvector RAG</span>
+          <span>&bull;</span>
+          <span>TeX Live Compiler</span>
+          <span>&bull;</span>
+          <span>Multi-Format Export</span>
+        </div>
+      </div>
+    </BlurFade>
+  );
+}
+
+/**
+ * Skeleton State: Displayed while job status is processing.
+ */
+export function ResultSkeletonState({ job, onReset }) {
+  return (
+    <BlurFade duration={0.3} blur="4px">
+      <div className="result-container flex flex-col gap-5 max-w-6xl mx-auto">
+        <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/60 shadow-sm flex items-center justify-between animate-pulse">
+          <div className="space-y-2">
+            <div className="h-4 w-48 bg-slate-200 dark:bg-slate-800 rounded"></div>
+            <div className="h-3 w-72 bg-slate-100 dark:bg-slate-800/60 rounded"></div>
+          </div>
+          <div className="flex gap-2">
+            <div className="h-8 w-24 bg-slate-200 dark:bg-slate-800 rounded-lg"></div>
+            <div className="h-8 w-24 bg-slate-200 dark:bg-slate-800 rounded-lg"></div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/50 dark:bg-slate-900/40 p-4 min-h-[380px] flex flex-col justify-between animate-pulse">
+            <div className="h-4 w-32 bg-slate-200 dark:bg-slate-800 rounded"></div>
+            <div className="flex-1 my-4 border border-dashed border-slate-200 dark:border-slate-800 rounded-lg flex items-center justify-center">
+              <div className="text-center space-y-2 text-slate-400 text-xs font-mono">
+                <Camera className="w-8 h-8 mx-auto opacity-40 animate-pulse" />
+                <p>Ingesting photograph & preprocessing...</p>
+              </div>
+            </div>
+            <div className="h-3 w-40 bg-slate-100 dark:bg-slate-800/60 rounded"></div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white/50 dark:bg-slate-900/40 p-4 min-h-[380px] flex flex-col justify-between animate-pulse">
+            <div className="flex justify-between items-center">
+              <div className="h-4 w-40 bg-slate-200 dark:bg-slate-800 rounded"></div>
+              <div className="h-6 w-28 bg-slate-200 dark:bg-slate-800 rounded"></div>
+            </div>
+            <div className="flex-1 my-4 border border-dashed border-slate-200 dark:border-slate-800 rounded-lg flex items-center justify-center">
+              <div className="text-center space-y-2 text-slate-400 text-xs font-mono">
+                <Code className="w-8 h-8 mx-auto opacity-40 animate-spin text-sky-500" />
+                <p>Synthesizing Okabe-Ito TikZ syntax...</p>
+              </div>
+            </div>
+            <div className="h-3 w-48 bg-slate-100 dark:bg-slate-800/60 rounded"></div>
+          </div>
+        </div>
+      </div>
+    </BlurFade>
+  );
+}
+
+/**
+ * Dedicated VLM Extraction Failure State
+ */
+export function VlmErrorState({ job, onReset }) {
+  const vlmError =
+    job?.metadata?.vlm_error ||
+    job?.stages?.vlm_extract?.error ||
+    'Vision model was unable to detect diagram nodes or topological connectors from the uploaded sketch.';
+  const retries =
+    job?.stages?.vlm_extract?.retries || job?.metadata?.vlm_retries || 0;
+
+  return (
+    <BlurFade duration={0.35} blur="4px">
+      <div className="result-container flex flex-col gap-5 max-w-4xl mx-auto my-4">
+        <div className="p-6 rounded-2xl border border-rose-300 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 text-rose-950 dark:text-rose-100 shadow-sm backdrop-blur-sm">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-900/60 border border-rose-300 dark:border-rose-800 flex items-center justify-center text-rose-600 dark:text-rose-400 flex-shrink-0 mt-0.5">
+                <AlertCircle className="w-6 h-6" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h3 className="text-base font-bold text-rose-900 dark:text-rose-100">
+                    Vision Extraction Incomplete
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full text-[10.5px] font-mono font-medium bg-rose-100 dark:bg-rose-900/80 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-700">
+                    VLM PARSE ERROR
+                  </span>
+                  {retries > 0 && (
+                    <span className="text-[10px] font-mono text-rose-600 dark:text-rose-400">
+                      ({retries} VLM retries exhausted)
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-rose-700 dark:text-rose-300/90 mt-1 max-w-xl leading-relaxed">
+                  The Groq Qwen 3.8-27b VLM could not reliably isolate distinct node boundaries, directional arrows, or readable text labels from this image.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onReset}
+              className="btn btn-primary bg-rose-600 hover:bg-rose-700 text-white shadow-sm active:scale-95 text-xs px-4 py-2"
+            >
+              + Try Another Sketch
+            </button>
+          </div>
+
+          {vlmError && (
+            <div className="mt-4 p-3 rounded-lg bg-rose-100/60 dark:bg-slate-950/80 border border-rose-200 dark:border-rose-900/50 font-mono text-[11px] text-rose-800 dark:text-rose-300 overflow-x-auto">
+              <span className="text-rose-500 font-semibold">&gt; VLM Diagnostic: </span>
+              {vlmError}
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div className="card p-4 flex flex-col">
+            <div className="card-header px-2 py-2 mb-3 bg-transparent border-none">
+              <span className="card-title text-xs flex items-center gap-2">
+                <Camera className="w-4 h-4 text-slate-500" />
+                Uploaded Image Artifacts
+              </span>
+            </div>
+            <div className="img-container flex-1 min-h-[260px] bg-slate-50 dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800 p-2 flex items-center justify-center overflow-hidden">
+              <img
+                src={job?.cleaned_url || job?.original_url}
+                alt="Uploaded sketch that failed VLM extraction"
+                className="max-h-72 object-contain rounded"
+              />
+            </div>
+          </div>
+
+          <div className="card p-5 flex flex-col justify-between">
+            <div>
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300 font-mono mb-3 flex items-center gap-2">
+                <HelpCircle className="w-4 h-4 text-sky-500" />
+                Sketch Quality Guidelines
+              </h4>
+              <ul className="space-y-3 text-xs text-slate-600 dark:text-slate-400">
+                <li className="flex items-start gap-2.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-500 mt-1.5 flex-shrink-0" />
+                  <div>
+                    <strong className="text-slate-800 dark:text-slate-200">High Contrast Ink:</strong> Use dark black or blue pen/marker on plain or ruled paper. Faint pencil strokes often fail OCR.
+                  </div>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-500 mt-1.5 flex-shrink-0" />
+                  <div>
+                    <strong className="text-slate-800 dark:text-slate-200">Perpendicular Perspective:</strong> Photograph straight from above in even lighting without cast hand shadows.
+                  </div>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-sky-500 mt-1.5 flex-shrink-0" />
+                  <div>
+                    <strong className="text-slate-800 dark:text-slate-200">Distinct Connectors:</strong> Clearly connect arrow lines to shapes with visible arrowheads.
+                  </div>
+                </li>
+              </ul>
+            </div>
+
+            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 mt-4 flex items-center justify-between">
+              <span className="text-[11px] font-mono text-slate-400">
+                Job ID: <code>{(job?.job_id || '').slice(0, 8)}</code>
+              </span>
+              <button
+                type="button"
+                onClick={onReset}
+                className="btn btn-secondary text-xs active:scale-95"
+              >
+                Upload New Image
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </BlurFade>
+  );
+}
+
+/**
+ * Main Result View Component with Monaco LaTeX Editor & Interactive Sandbox Recompile
+ */
+export function ResultView({ job, onReset, onError }) {
+  if (!job) {
+    return <ResultEmptyState onReset={onReset} />;
+  }
+
+  if (job.status === 'processing' && !job.tex_content && !job.svg_content) {
+    return <ResultSkeletonState job={job} onReset={onReset} />;
+  }
+
+  const isVlmFailed =
+    job.stages?.vlm_extract?.status === 'failed' ||
+    (job.metadata?.vlm_error && !job.tex_content && !job.svg_content);
+
+  if (isVlmFailed) {
+    return <VlmErrorState job={job} onReset={onReset} />;
+  }
+
+  const isSuccess = job.status === 'done';
+  const isReview = job.status === 'needs_manual_review' || job.stages?.compile?.status === 'failed';
+
+  // Active view tab: 'split' | 'svg' | 'tex'
+  const [activeTab, setActiveTab] = useState(isReview && !job.svg_content ? 'tex' : 'split');
   const [showCleaned, setShowCleaned] = useState(true);
   const [copied, setCopied] = useState(false);
-  const [downloading, setDownloading] = useState(null); // 'png' | 'svg' | 'tex' | 'pdf' | 'image' | null
+  const [copiedLog, setCopiedLog] = useState(false);
+  const [showFullErrorLog, setShowFullErrorLog] = useState(false);
+  const [downloading, setDownloading] = useState(null);
 
-  if (!job) return null;
+  // LaTeX Source Code State
+  const originalCode = job.original_tex || job.tex_content || '';
+  const [code, setCode] = useState(job.tex_content || '');
+
+  // Rendered Output Assets State (persists last successful render on error)
+  const [svgContent, setSvgContent] = useState(job.svg_content || '');
+  const [svgUrl, setSvgUrl] = useState(job.svg_url || '');
+  const [pdfUrl, setPdfUrl] = useState(job.pdf_url || '');
+  const [pngUrl, setPngUrl] = useState(job.png_url || '');
+
+  // Recompilation & Error State
+  const [isRecompiling, setIsRecompiling] = useState(false);
+  const [compileError, setCompileError] = useState(null);
+  const [compileSuccessMsg, setCompileSuccessMsg] = useState(null);
+  const [showFullEditorError, setShowFullEditorError] = useState(false);
+
+  // Monaco Editor References
+  const editorRef = useRef(null);
+  const monacoRef = useRef(null);
+  const decorationsRef = useRef([]);
+
+  // Detect dark theme dynamically
+  const [isDarkMode, setIsDarkMode] = useState(() =>
+    typeof document !== 'undefined' && document.documentElement.classList.contains('dark')
+  );
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const observer = new MutationObserver(() => {
+      setIsDarkMode(document.documentElement.classList.contains('dark'));
+    });
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
+
+  // Sync state if job prop changes
+  useEffect(() => {
+    if (job?.tex_content) {
+      setCode(job.tex_content);
+    }
+    if (job?.svg_content) {
+      setSvgContent(job.svg_content);
+    }
+    if (job?.svg_url) {
+      setSvgUrl(job.svg_url);
+    }
+    if (job?.pdf_url) {
+      setPdfUrl(job.pdf_url);
+    }
+    if (job?.png_url) {
+      setPngUrl(job.png_url);
+    }
+    setCompileError(null);
+  }, [job?.job_id]);
+
+  // Is code edited relative to original generated.tex?
+  const isEdited = code.trim() !== originalCode.trim();
+
+  // Highlight error line in Monaco
+  const highlightErrorLine = useCallback((line, message) => {
+    if (!editorRef.current || !monacoRef.current) return;
+    const editor = editorRef.current;
+    const monaco = monacoRef.current;
+    const model = editor.getModel();
+    if (!model) return;
+
+    const validLine = Math.min(Math.max(1, line || 1), model.getLineCount());
+    const maxCol = model.getLineMaxColumn(validLine);
+
+    // 1. Monaco Markers (red squiggly line and gutter alert)
+    monaco.editor.setModelMarkers(model, 'latex-compiler', [
+      {
+        startLineNumber: validLine,
+        startColumn: 1,
+        endLineNumber: validLine,
+        endColumn: maxCol,
+        message: message || 'LaTeX compilation error',
+        severity: monaco.MarkerSeverity.Error,
+      },
+    ]);
+
+    // 2. Line decoration for clear visual highlighting
+    decorationsRef.current = editor.deltaDecorations(decorationsRef.current, [
+      {
+        range: new monaco.Range(validLine, 1, validLine, maxCol),
+        options: {
+          isWholeLine: true,
+          className: 'monaco-error-line-highlight',
+          glyphMarginClassName: 'monaco-error-glyph',
+        },
+      },
+    ]);
+
+    editor.revealLineInCenter(validLine);
+  }, []);
+
+  // Clear decorations and markers
+  const clearDecorations = useCallback(() => {
+    if (editorRef.current && monacoRef.current) {
+      const model = editorRef.current.getModel();
+      if (model) {
+        monacoRef.current.editor.setModelMarkers(model, 'latex-compiler', []);
+      }
+      decorationsRef.current = editorRef.current.deltaDecorations(decorationsRef.current, []);
+    }
+  }, []);
+
+  // Main Recompile Handler
+  const handleRecompile = useCallback(async () => {
+    if (isRecompiling || !job?.job_id) return;
+
+    setIsRecompiling(true);
+    setCompileError(null);
+    clearDecorations();
+
+    const startTime = performance.now();
+
+    try {
+      const res = await fetch(`/jobs/${job.job_id}/recompile`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ tex: code }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok || !data.success) {
+        const errLine = data.line || null;
+        const errMsg = data.error || `Compilation failed (HTTP ${res.status})`;
+        const errLog = data.log || errMsg;
+
+        setCompileError({
+          line: errLine,
+          message: errMsg,
+          log: errLog,
+        });
+
+        if (errLine) {
+          highlightErrorLine(errLine, errMsg);
+        }
+        return;
+      }
+
+      // Successful compilation: update previews & URLs, keep previous render on failure
+      const elapsed = Math.round(performance.now() - startTime);
+      setCompileSuccessMsg(`Compiled successfully in ${elapsed}ms`);
+      setTimeout(() => setCompileSuccessMsg(null), 3000);
+
+      if (data.svg_content) {
+        setSvgContent(data.svg_content);
+      }
+      if (data.svg_url) {
+        setSvgUrl(data.svg_url);
+      }
+      if (data.pdf_url) {
+        setPdfUrl(data.pdf_url);
+      }
+      if (data.png_url) {
+        setPngUrl(data.png_url);
+      }
+      clearDecorations();
+    } catch (err) {
+      setCompileError({
+        line: null,
+        message: err.message || 'Connection error contacting recompile endpoint.',
+        log: String(err),
+      });
+    } finally {
+      setIsRecompiling(false);
+    }
+  }, [code, isRecompiling, job?.job_id, clearDecorations, highlightErrorLine]);
+
+  // Reset to original generated code
+  const handleResetToGenerated = () => {
+    setCode(originalCode);
+    setCompileError(null);
+    clearDecorations();
+  };
+
+  // Setup Monaco editor instance
+  const handleEditorDidMount = (editor, monaco) => {
+    editorRef.current = editor;
+    monacoRef.current = monaco;
+
+    // Register Ctrl+Enter / Cmd+Enter keybinding inside editor
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+      handleRecompile();
+    });
+  };
+
+  // Global Ctrl+Enter handler
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        handleRecompile();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [handleRecompile]);
 
   const handleCopyCode = () => {
-    if (job.tex_content) {
-      navigator.clipboard.writeText(job.tex_content);
+    if (code) {
+      navigator.clipboard.writeText(code);
       setCopied(true);
       setTimeout(() => setCopied(false), 2200);
+    }
+  };
+
+  const handleCopyLog = () => {
+    const logText = compileError?.log || job.error_log;
+    if (logText) {
+      navigator.clipboard.writeText(logText);
+      setCopiedLog(true);
+      setTimeout(() => setCopiedLog(false), 2200);
     }
   };
 
@@ -101,7 +562,7 @@ export function ResultView({ job, onReset }) {
     const safeFilename = filename || `diagram_${(job.job_id || 'result').slice(0, 8)}.${fileType}`;
 
     try {
-      // 1. Try dedicated backend download endpoint
+      // 1. Direct download endpoint
       try {
         const response = await fetch(`/jobs/${job.job_id}/download/${fileType}`);
         if (response.ok) {
@@ -118,19 +579,19 @@ export function ResultView({ job, onReset }) {
           return;
         }
       } catch (endpointErr) {
-        console.warn(`Dedicated download failed for ${fileType}, running fallback:`, endpointErr);
+        console.warn(`Dedicated download endpoint fallback for ${fileType}:`, endpointErr);
       }
 
-      // 2. Client-side fallback for PNG (Canvas rasterization)
+      // 2. Client fallback for PNG
       if (fileType === 'png') {
-        await downloadSvgAsPng(job.svg_content, job.svg_url, safeFilename);
+        await downloadSvgAsPng(svgContent || job.svg_content, svgUrl || job.svg_url, safeFilename);
         setDownloading(null);
         return;
       }
 
-      // 3. Fallback for SVG from in-memory content
-      if (fileType === 'svg' && job.svg_content) {
-        const blob = new Blob([job.svg_content], { type: 'image/svg+xml;charset=utf-8' });
+      // 3. Fallback for SVG
+      if (fileType === 'svg' && (svgContent || job.svg_content)) {
+        const blob = new Blob([svgContent || job.svg_content], { type: 'image/svg+xml;charset=utf-8' });
         const blobUrl = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = blobUrl;
@@ -143,9 +604,9 @@ export function ResultView({ job, onReset }) {
         return;
       }
 
-      // 4. Fallback for TeX from in-memory source
-      if (fileType === 'tex' && job.tex_content) {
-        const blob = new Blob([job.tex_content], { type: 'text/plain;charset=utf-8' });
+      // 4. Fallback for TeX
+      if (fileType === 'tex' && code) {
+        const blob = new Blob([code], { type: 'text/plain;charset=utf-8' });
         const blobUrl = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = blobUrl;
@@ -156,81 +617,73 @@ export function ResultView({ job, onReset }) {
         URL.revokeObjectURL(blobUrl);
         setDownloading(null);
         return;
-      }
-
-      // 5. Direct static file URL fetch fallback
-      const urlMap = {
-        svg: job.svg_url,
-        png: job.png_url,
-        tex: job.tex_url,
-        pdf: job.pdf_url,
-        cleaned: job.cleaned_url,
-        original: job.original_url,
-      };
-      const directUrl = urlMap[fileType];
-      if (directUrl) {
-        const res = await fetch(directUrl);
-        if (res.ok) {
-          const blob = await res.blob();
-          const blobUrl = URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = blobUrl;
-          a.download = safeFilename;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          URL.revokeObjectURL(blobUrl);
-          setDownloading(null);
-          return;
-        }
       }
 
       throw new Error(`Unable to download ${fileType} artifact`);
     } catch (err) {
       console.error(`Download failed for ${fileType}:`, err);
-      alert(`Could not download .${fileType} file: ${err.message}`);
+      if (onError) {
+        onError(`Could not download .${fileType} file: ${err.message}`);
+      }
     } finally {
       setDownloading(null);
     }
   };
 
-  const isSuccess = job.status === 'done';
-  const isReview = job.status === 'needs_manual_review';
+  const compileRetries =
+    job.stages?.compile?.retries ||
+    job.metadata?.compile_attempts ||
+    3;
 
   return (
     <BlurFade duration={0.35} blur="6px">
-      <div className="result-container flex flex-col gap-5">
+      <div className="result-container flex flex-col gap-5 max-w-6xl mx-auto">
         {/* Header Bar */}
         <header className="result-header">
           <div className="header-info">
-            <div className="title-row">
+            <div className="title-row flex items-center gap-2 flex-wrap">
               <h2 className="file-title">{job.filename || 'Hand-Drawn Sketch'}</h2>
+              
+              {/* Status Badge */}
               <span className={`status-badge ${isSuccess ? 'done' : isReview ? 'needs_manual_review' : 'processing'}`}>
-                {isSuccess ? '✓ Compiled Standalone' : isReview ? '⚠️ Needs Manual Review' : 'Processing'}
+                {isSuccess
+                  ? '✓ Compiled Standalone'
+                  : isReview
+                  ? '⚠️ Needs Manual Review'
+                  : 'Processing'}
               </span>
-            </div>
-            
-            {/* Explanatory subtitle explaining match score */}
-            <p className="subtitle flex items-center flex-wrap gap-x-2 gap-y-1">
-              <span>Template: <strong className="text-slate-800 dark:text-slate-200">{job.matched_template}</strong></span>
-              <span>&bull;</span>
-              <span className="flex items-center gap-1">
-                Match Score: <strong className="text-slate-800 dark:text-slate-200">{(job.similarity_score * 100).toFixed(1)}%</strong>
-                <span className="inline-flex items-center text-[10.5px] text-slate-500 font-mono" title="Cosine similarity between extracted graph structure and indexed OpenTikZ template vector space">
-                  <Info className="w-3 h-3 text-slate-400 mr-0.5" />
-                  (cosine similarity to OpenTikZ template)
+
+              {/* Edited Badge */}
+              {isEdited ? (
+                <span className="badge-edited" title="Code differs from initial generated.tex">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                  edited
                 </span>
+              ) : (
+                <span className="badge-original" title="Matches initial generated.tex">
+                  original
+                </span>
+              )}
+            </div>
+
+            <p className="subtitle flex items-center flex-wrap gap-x-2 gap-y-1 mt-0.5">
+              <span>
+                Template: <strong className="text-slate-800 dark:text-slate-200">{job.matched_template}</strong>
               </span>
               <span>&bull;</span>
-              <span>Job ID: <code className="font-mono text-slate-500">{job.job_id}</code></span>
+              <span>
+                Job ID: <code className="font-mono text-slate-500">{(job.job_id || '').slice(0, 8)}</code>
+              </span>
             </p>
           </div>
 
-          <div className="header-actions">
+          {/* Action Download / Export Buttons */}
+          <div className="header-actions flex flex-wrap items-center gap-2">
             <button
               className="btn btn-secondary active:scale-95"
               onClick={handleCopyCode}
-              title="Copy LaTeX TikZ code to clipboard"
+              disabled={!code}
+              title="Copy active LaTeX TikZ code to clipboard"
             >
               {copied ? (
                 <>
@@ -248,7 +701,7 @@ export function ResultView({ job, onReset }) {
             <button
               className="btn btn-outline active:scale-95"
               onClick={() => handleDownload('tex', `${job.job_id}.tex`)}
-              disabled={!job.tex_url && !job.tex_content}
+              disabled={!code}
               title="Download TikZ LaTeX source (.tex)"
             >
               <Code className="w-3.5 h-3.5" />
@@ -258,7 +711,7 @@ export function ResultView({ job, onReset }) {
             <button
               className="btn btn-outline active:scale-95"
               onClick={() => handleDownload('pdf', `${job.job_id}.pdf`)}
-              disabled={!job.pdf_url}
+              disabled={!pdfUrl && !job.pdf_url}
               title="Download Standalone PDF (.pdf)"
             >
               <FileText className="w-3.5 h-3.5" />
@@ -268,7 +721,7 @@ export function ResultView({ job, onReset }) {
             <button
               className="btn btn-outline active:scale-95"
               onClick={() => handleDownload('png', `${job.job_id}.png`)}
-              disabled={!job.png_url && !job.svg_content && !job.svg_url}
+              disabled={!pngUrl && !svgContent && !svgUrl}
               title="Download High-Resolution Image (.png)"
             >
               <ImageIcon className="w-3.5 h-3.5" />
@@ -278,15 +731,15 @@ export function ResultView({ job, onReset }) {
             <button
               className="btn btn-primary active:scale-95"
               onClick={() => handleDownload('svg', `${job.job_id}.svg`)}
-              disabled={!job.svg_url && !job.svg_content}
+              disabled={!svgContent && !svgUrl}
               title="Download Scalable Vector Graphic (.svg)"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>{downloading === 'svg' ? 'Downloading...' : '⬇ .svg'}</span>
+              <span>{downloading === 'svg' ? '...' : '⬇ .svg'}</span>
             </button>
 
             <button
-              className="btn btn-new active:scale-95"
+              className="btn btn-new active:scale-95 font-medium"
               onClick={onReset}
             >
               + New Sketch
@@ -294,25 +747,26 @@ export function ResultView({ job, onReset }) {
           </div>
         </header>
 
-        {/* Review Warning if any */}
-        {isReview && (
-          <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200">
-            <div className="font-semibold text-xs mb-1 flex items-center gap-2">
-              <span>⚠️</span>
-              <span>LaTeX Standalone Compilation Note</span>
+        {/* Initial Pipeline Compilation Incomplete Banner (if compile pipeline originally failed) */}
+        {isReview && !job.svg_content && (
+          <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50/80 dark:bg-amber-950/25 text-amber-900 dark:text-amber-100 shadow-sm backdrop-blur-sm">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-amber-600 mt-0.5 flex-shrink-0" />
+                <div>
+                  <h3 className="text-xs font-bold text-amber-900 dark:text-amber-100">
+                    Automated Compilation Incomplete ({compileRetries}/3 retries)
+                  </h3>
+                  <p className="text-[11px] text-amber-800/90 dark:text-amber-200/80 mt-0.5 max-w-xl">
+                    You can edit the synthesized TikZ code below, fix any package or syntax issues, and click <strong>Run</strong> to compile immediately.
+                  </p>
+                </div>
+              </div>
             </div>
-            <p className="text-xs text-amber-700 dark:text-amber-300/80 mb-2">
-              The diagram topology was validated, but standalone TeX compilation encountered issues after 3 attempts.
-            </p>
-            {job.error_log && (
-              <pre className="p-3 rounded-lg bg-slate-900 border border-slate-800 text-[11px] font-mono overflow-x-auto text-amber-200">
-                {job.error_log}
-              </pre>
-            )}
           </div>
         )}
 
-        {/* Side-by-Side Comparison Area */}
+        {/* Main Work Area: Left (Sketch) and Right (Output / Monaco Editor) */}
         <div className="comparison-grid">
           {/* Left: Original / Cleaned Sketch Card */}
           <div className="card sketch-card flex flex-col">
@@ -362,51 +816,256 @@ export function ResultView({ job, onReset }) {
             </div>
           </div>
 
-          {/* Right: Rendered OpenTikZ Vector / Code Card */}
+          {/* Right: Output / Editor Card */}
           <div className="card output-card flex flex-col">
+            {/* View Mode Switcher Header */}
             <div className="card-header">
-              <div className="card-title-group">
+              <div className="card-title-group flex items-center gap-2">
                 <Layers className="w-4 h-4 text-indigo-500" />
-                <span className="card-title">Compiled OpenTikZ Output</span>
+                <span className="card-title">
+                  {activeTab === 'svg' ? 'Rendered Vector SVG' : activeTab === 'tex' ? 'LaTeX TikZ Editor' : 'Live Editor & Preview'}
+                </span>
+                {isEdited && (
+                  <span className="badge-edited text-[9px] py-0 px-1.5">edited</span>
+                )}
               </div>
 
+              {/* View Tabs: Split, SVG, TikZ Editor */}
               <div className="view-mode-tabs">
+                <button
+                  className={`tab-btn ${activeTab === 'split' ? 'active' : ''}`}
+                  onClick={() => setActiveTab('split')}
+                  title="Side-by-side Monaco code editor and live rendered preview"
+                >
+                  <Columns className="w-3 h-3 inline mr-1" />
+                  Split View
+                </button>
                 <button
                   className={`tab-btn ${activeTab === 'svg' ? 'active' : ''}`}
                   onClick={() => setActiveTab('svg')}
+                  disabled={!svgContent && !svgUrl}
+                  title="Inspect full-sized rendered vector graphic"
                 >
                   Vector SVG
                 </button>
                 <button
                   className={`tab-btn ${activeTab === 'tex' ? 'active' : ''}`}
                   onClick={() => setActiveTab('tex')}
+                  title="Edit LaTeX TikZ source code"
                 >
-                  TikZ Code
+                  TikZ Editor
                 </button>
               </div>
             </div>
 
-            <div className="output-content flex-1">
-              {activeTab === 'svg' ? (
-                <div className="svg-wrapper">
-                  {job.svg_content ? (
+            {/* Content Area */}
+            <div className="output-content flex-1 flex flex-col min-h-0">
+              {/* Tab 1: Full-Width Vector SVG View */}
+              {activeTab === 'svg' && (
+                <div className="svg-wrapper p-4">
+                  {svgContent ? (
                     <div
                       className="rendered-svg-target"
-                      dangerouslySetInnerHTML={{ __html: job.svg_content }}
+                      dangerouslySetInnerHTML={{ __html: svgContent }}
                     />
-                  ) : job.svg_url ? (
-                    <img src={job.svg_url} alt="Rendered OpenTikZ SVG" className="preview-img" />
+                  ) : svgUrl ? (
+                    <img src={svgUrl} alt="Rendered OpenTikZ SVG" className="preview-img" />
                   ) : (
-                    <div className="text-slate-400 text-xs">
-                      Generating vector SVG preview...
+                    <div className="p-8 text-center text-slate-400 text-xs font-mono">
+                      <Code className="w-8 h-8 mx-auto mb-2 opacity-50" />
+                      Vector preview unavailable. Switch to the TikZ Editor tab to compile.
                     </div>
                   )}
                 </div>
-              ) : (
-                <div className="code-viewer-wrapper">
-                  <pre className="whitespace-pre">
-                    <code>{job.tex_content || '% No TikZ source available.'}</code>
-                  </pre>
+              )}
+
+              {/* Tab 2: TikZ Editor or Split View */}
+              {(activeTab === 'tex' || activeTab === 'split') && (
+                <div className={`flex flex-1 ${activeTab === 'split' ? 'flex-col xl:flex-row' : 'flex-col'} gap-3 p-2.5 overflow-hidden`}>
+                  {/* Monaco Editor Shell */}
+                  <div className={`monaco-editor-shell ${activeTab === 'split' ? 'xl:w-1/2 flex-1' : 'w-full'}`}>
+                    {/* Editor Action Toolbar */}
+                    <div className="monaco-toolbar">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-mono font-semibold text-slate-700 dark:text-slate-300">
+                          LaTeX TikZ Source
+                        </span>
+                        {isEdited ? (
+                          <span className="badge-edited">● Edited</span>
+                        ) : (
+                          <span className="badge-original">Original</span>
+                        )}
+                        {compileSuccessMsg && (
+                          <span className="text-[10px] font-mono text-emerald-500 font-medium animate-fadeIn">
+                            ✓ {compileSuccessMsg}
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Toolbar Buttons: Reset & Run */}
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleResetToGenerated}
+                          disabled={!isEdited || isRecompiling}
+                          className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-medium border border-slate-200 dark:border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-all inline-flex items-center gap-1.5"
+                          title="Restore original generated.tex from pipeline"
+                        >
+                          <RotateCcw className="w-3 h-3 text-slate-400" />
+                          <span>Reset to generated</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleRecompile}
+                          disabled={isRecompiling}
+                          className="btn-run"
+                          title="Recompile LaTeX code (Ctrl+Enter)"
+                        >
+                          {isRecompiling ? (
+                            <>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>Compiling...</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play className="w-3.5 h-3.5 fill-current" />
+                              <span>Run</span>
+                              <span className="text-[10px] opacity-75 font-normal ml-0.5 hidden sm:inline">(Ctrl+Enter)</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Monaco Editor Canvas */}
+                    <div className="monaco-body flex-1">
+                      <Editor
+                        height="100%"
+                        language="latex"
+                        theme={isDarkMode ? 'vs-dark' : 'light'}
+                        value={code}
+                        onChange={(val) => {
+                          setCode(val || '');
+                          if (compileError) {
+                            setCompileError(null);
+                            clearDecorations();
+                          }
+                        }}
+                        onMount={handleEditorDidMount}
+                        options={{
+                          minimap: { enabled: false },
+                          lineNumbers: 'on',
+                          fontSize: 12.5,
+                          fontFamily: "'JetBrains Mono', 'Fira Code', Menlo, Monaco, Consolas, monospace",
+                          automaticLayout: true,
+                          tabSize: 2,
+                          wordWrap: 'on',
+                          scrollBeyondLastLine: false,
+                          glyphMargin: true,
+                          folding: true,
+                          renderLineHighlight: 'all',
+                        }}
+                      />
+                    </div>
+
+                    {/* Dedicated Error Diagnostic Panel */}
+                    {compileError && (
+                      <div className="monaco-error-panel animate-fadeIn">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-start gap-2 text-rose-600 dark:text-rose-400">
+                            <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0" />
+                            <div>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-semibold text-xs text-rose-700 dark:text-rose-300">
+                                  Compilation Error
+                                </span>
+                                {compileError.line && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (editorRef.current) {
+                                        editorRef.current.revealLineInCenter(compileError.line);
+                                        editorRef.current.setPosition({ lineNumber: compileError.line, column: 1 });
+                                        editorRef.current.focus();
+                                      }
+                                    }}
+                                    className="px-1.5 py-0.5 rounded bg-rose-200/60 dark:bg-rose-900/60 text-rose-900 dark:text-rose-200 text-[10px] font-bold border border-rose-300 dark:border-rose-800 hover:bg-rose-300/60 transition-colors"
+                                    title="Click to jump to error line in editor"
+                                  >
+                                    Line {compileError.line}
+                                  </button>
+                                )}
+                              </div>
+                              <p className="text-xs text-rose-800 dark:text-rose-200 mt-0.5 leading-snug">
+                                {compileError.message}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 flex-shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setShowFullEditorError(!showFullEditorError)}
+                              className="inline-flex items-center gap-1 text-[11px] text-rose-700 dark:text-rose-400 hover:underline cursor-pointer"
+                            >
+                              {showFullEditorError ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                              <span>{showFullEditorError ? 'Hide Log' : 'Diagnostic Log'}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {showFullEditorError && compileError.log && (
+                          <pre className="mt-2.5 p-2 rounded bg-slate-950 border border-rose-900/50 text-[10.5px] font-mono text-rose-200 max-h-36 overflow-auto leading-relaxed">
+                            {compileError.log}
+                          </pre>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Split View Live Render Preview (Keeps last successful render visible) */}
+                  {activeTab === 'split' && (
+                    <div className="xl:w-1/2 flex-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 flex flex-col overflow-hidden min-h-[380px]">
+                      <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 flex items-center justify-between">
+                        <span className="text-[11px] font-mono font-semibold text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+                          <Layers className="w-3.5 h-3.5 text-indigo-500" />
+                          Live Render Preview
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {isRecompiling && (
+                            <span className="text-[10px] font-mono text-sky-500 flex items-center gap-1">
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                              rendering...
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('svg')}
+                            className="text-[11px] font-mono text-indigo-500 hover:underline"
+                            title="Expand preview to full card"
+                          >
+                            Full View →
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex-1 p-3 flex items-center justify-center overflow-auto bg-white dark:bg-slate-950/40">
+                        {svgContent ? (
+                          <div
+                            className="rendered-svg-target max-h-[420px]"
+                            dangerouslySetInnerHTML={{ __html: svgContent }}
+                          />
+                        ) : svgUrl ? (
+                          <img src={svgUrl} alt="Rendered OpenTikZ SVG" className="preview-img max-h-[420px]" />
+                        ) : (
+                          <div className="text-center text-slate-400 text-xs font-mono p-4">
+                            Click <strong>Run</strong> to compile and preview.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

@@ -21,26 +21,11 @@ export function UploadForm({
     }
   };
 
-  const pipelineStages = [
-    { num: '01', name: 'Upload', desc: 'Raw photo' },
-    { num: '02', name: 'Preprocess', desc: 'OpenCV derule' },
-    { num: '03', name: 'VLM Extract', desc: 'Qwen 3.8-27b' },
-    { num: '04', name: 'RAG Match', desc: 'pgvector cosine' },
-    { num: '05', name: 'Generate', desc: 'Okabe-Ito TikZ' },
-    { num: '06', name: 'Compile', desc: 'LaTeXmk + retry' },
-    { num: '07', name: 'Deliver', desc: 'SVG / PDF / PNG' },
-  ];
-
   return (
     <div className="upload-view max-w-4xl mx-auto">
       {/* Restrained Technical Header */}
       <BlurFade delay={0.05} duration={0.3}>
         <div className="hero-section text-center max-w-xl mx-auto mb-6">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-md border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 text-[11px] font-mono text-slate-600 dark:text-slate-300 shadow-sm mb-3">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-            <span>9 OpenTikZ Templates &bull; pgvector RAG</span>
-          </div>
-
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 mb-2">
             Sketch-to-TikZ Compiler
           </h1>
@@ -161,34 +146,6 @@ export function UploadForm({
           </div>
         </BlurFade>
       )}
-
-      {/* Connected Pipeline Sequence Strip (Compact engineering architecture) */}
-      <BlurFade delay={0.15} duration={0.3}>
-        <div className="max-w-3xl mx-auto mt-8 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/40 shadow-sm backdrop-blur-sm">
-          <div className="flex items-center justify-between mb-3 px-1">
-            <span className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400 font-semibold flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
-              Execution Pipeline Architecture
-            </span>
-            <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">Autonomous &bull; Bounded Retries</span>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
-            {pipelineStages.map((st) => (
-              <div
-                key={st.num}
-                className="flex flex-col items-center p-2 rounded-lg bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-center transition-colors"
-              >
-                <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">{st.num}</span>
-                <span className="font-semibold text-slate-800 dark:text-slate-200 text-xs mt-0.5">{st.name}</span>
-                <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-full">
-                  {st.desc}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </BlurFade>
     </div>
   );
 }

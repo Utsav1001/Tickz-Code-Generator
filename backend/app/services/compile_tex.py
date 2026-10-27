@@ -8,6 +8,7 @@ from typing import Tuple, Optional, Dict, Any
 
 from ..config import settings
 from .template_editor import build_dynamic_tikz_from_structure
+from .job_stages import update_job_stage
 
 VENDOR_TEMPLATES_DIR = Path(__file__).resolve().parent.parent.parent.parent / "vendor" / "opentikz" / "templates"
 
@@ -214,6 +215,10 @@ def compile_and_self_correct(job_id: str, max_attempts: int = 3) -> Dict[str, An
     last_error_log = ""
     
     for attempt in range(1, max_attempts + 1):
+        retry_num = attempt - 1
+        detail_msg = "Compiling standalone LaTeX via LaTeXmk / TeX engine..." if attempt == 1 else f"Compiling standalone LaTeX (retry {attempt}/{max_attempts})..."
+        update_job_stage(job_id, "compile", "active", detail_msg, retries=retry_num)
+        
         success, log_msg, pdf_path = run_latex_subprocess(job_dir)
         
         if success:
@@ -231,6 +236,20 @@ def compile_and_self_correct(job_id: str, max_attempts: int = 3) -> Dict[str, An
             })
             with open(meta_file_job, "w", encoding="utf-8") as mf:
                 json.dump(meta, mf, indent=2)
+
+            update_job_stage(
+                job_id,
+                "compile",
+                "completed",
+                f"Standalone PDF compiled ({attempt} attempt{'s' if attempt > 1 else ''})",
+                retries=retry_num
+            )
+            update_job_stage(
+                job_id,
+                "deliver",
+                "completed",
+                "Vector SVG markup and output assets ready"
+            )
                 
             return {
                 "job_id": job_id,
@@ -244,6 +263,13 @@ def compile_and_self_correct(job_id: str, max_attempts: int = 3) -> Dict[str, An
             last_error_log = log_msg
             # Self-correction: regenerate dynamic TikZ from validated structure
             if attempt < max_attempts:
+                update_job_stage(
+                    job_id,
+                    "compile",
+                    "active",
+                    f"Compile retry {attempt + 1}/{max_attempts} triggered with self-correction...",
+                    retries=attempt
+                )
                 try:
                     from ..schemas.structure import DiagramStructure
                     struct_obj = DiagramStructure.model_validate(structure_data)
@@ -270,6 +296,21 @@ def compile_and_self_correct(job_id: str, max_attempts: int = 3) -> Dict[str, An
     })
     with open(meta_file_job, "w", encoding="utf-8") as mf:
         json.dump(meta, mf, indent=2)
+
+    update_job_stage(
+        job_id,
+        "compile",
+        "failed",
+        f"Compilation failed after {max_attempts} retries",
+        retries=max_attempts,
+        error=last_error_log
+    )
+    update_job_stage(
+        job_id,
+        "deliver",
+        "failed",
+        "Delivery blocked due to compilation failure"
+    )
         
     return {
         "job_id": job_id,

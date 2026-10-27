@@ -51,5 +51,12 @@ backend/eval_output/*
 *.swp
 *.swo
 *~
+~$*.docx
+~$*.pptx
 .DS_Store
 Thumbs.db
+
+# Local testing and scratch images
+Screenshot*.png
+WhatsApp*.jpeg
+WhatsApp*.jpg

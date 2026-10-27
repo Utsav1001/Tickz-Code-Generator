@@ -5,6 +5,7 @@ from fastapi.responses import FileResponse
 from ..config import settings
 from ..services.render_svg import pdf_to_svg, svg_to_png
 from ..services.storage_client import get_job_file_url
+from ..services.job_stages import resolve_job_stages
 
 router = APIRouter(tags=["jobs"])
 
@@ -46,8 +47,14 @@ def get_job_details(job_id: str):
     cleaned_path = job_dir / "cleaned.png"
     has_cleaned = cleaned_path.exists()
     
-    tex_path = job_dir / "generated.tex"
-    has_tex = tex_path.exists()
+    edited_tex_path = job_dir / "edited.tex"
+    has_edited = edited_tex_path.exists()
+    
+    generated_tex_path = job_dir / "generated.tex"
+    has_generated = generated_tex_path.exists()
+
+    tex_path = edited_tex_path if has_edited else generated_tex_path
+    has_tex = has_edited or has_generated
     
     pdf_path = job_dir / "output.pdf"
     has_pdf = pdf_path.exists()
@@ -77,6 +84,14 @@ def get_job_details(job_id: str):
                 tex_content = f.read()
         except Exception:
             pass
+
+    original_tex = ""
+    if has_generated:
+        try:
+            with open(generated_tex_path, "r", encoding="utf-8") as f:
+                original_tex = f.read()
+        except Exception:
+            pass
             
     svg_content = ""
     if has_svg:
@@ -86,28 +101,37 @@ def get_job_details(job_id: str):
         except Exception:
             pass
 
-    # Derive high-level status: 'done', 'processing', 'needs_manual_review'
+    # Derive high-level status: 'done', 'processing', 'needs_manual_review', 'failed'
     raw_status = metadata.get("status", "processing")
     if raw_status in ["compiled", "done"] or (has_pdf and has_svg):
         status = "done"
     elif raw_status == "needs_manual_review":
         status = "needs_manual_review"
+    elif raw_status == "failed" or metadata.get("stages", {}).get("vlm_extract", {}).get("status") == "failed":
+        status = "failed"
     else:
         status = "processing"
+
+    # Resolve granular per-stage tracking
+    stages = resolve_job_stages(job_id, metadata, job_dir)
 
     return {
         "job_id": job_id,
         "status": status,
+        "current_stage": metadata.get("current_stage"),
+        "stages": stages,
         "filename": metadata.get("filename", original_filename),
         "matched_template": match_data.get("matched_template", "flowchart"),
         "similarity_score": match_data.get("similarity_score", 1.0),
         "original_url": get_job_file_url(job_id, original_filename) if has_original else None,
         "cleaned_url": get_job_file_url(job_id, "cleaned.png") if has_cleaned else None,
-        "tex_url": get_job_file_url(job_id, "generated.tex") if has_tex else None,
+        "tex_url": get_job_file_url(job_id, "edited.tex" if has_edited else "generated.tex") if has_tex else None,
         "pdf_url": get_job_file_url(job_id, "output.pdf") if has_pdf else None,
         "svg_url": get_job_file_url(job_id, "output.svg") if has_svg else None,
         "png_url": get_job_file_url(job_id, "output.png") if has_png else None,
         "tex_content": tex_content,
+        "original_tex": original_tex or tex_content,
+        "is_edited": has_edited,
         "svg_content": svg_content,
         "error_log": metadata.get("error_log"),
         "metadata": metadata
@@ -130,7 +154,7 @@ def download_job_file(job_id: str, file_type: str):
     download_filename = f"{job_id}.{file_type}"
 
     if file_type == "tex":
-        target_path = job_dir / "generated.tex"
+        target_path = job_dir / "edited.tex" if (job_dir / "edited.tex").exists() else (job_dir / "generated.tex")
         media_type = "text/plain; charset=utf-8"
         download_filename = f"diagram_{job_id[:8]}.tex"
     elif file_type == "pdf":
