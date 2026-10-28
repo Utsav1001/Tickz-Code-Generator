@@ -5,8 +5,10 @@ from fastapi.responses import PlainTextResponse
 
 from ..config import settings
 from ..schemas.structure import DiagramStructure
+from ..schemas.plot import PlotSpec
 from ..services.template_match import match_template
 from ..services.template_editor import build_dynamic_tikz_from_structure
+from ..services.plot_generator import build_pgfplots_from_spec
 from ..services.job_stages import update_job_stage
 
 router = APIRouter(tags=["generate"])
@@ -14,12 +16,13 @@ router = APIRouter(tags=["generate"])
 VENDOR_TEMPLATES_DIR = Path(__file__).resolve().parent.parent.parent.parent / "vendor" / "opentikz" / "templates"
 
 
+@router.post("/jobs/{job_id}/generate")
 @router.get("/jobs/{job_id}/generate")
 def generate_tikz_code(job_id: str):
     """
-    Generate compilable standalone TikZ code for a job:
+    Generate compilable standalone TikZ/pgfplots code for a job:
     1. Reads structure.json and match.json
-    2. Builds dynamic topological graph directly from DiagramStructure for flowcharts/diagrams
+    2. Builds dynamic topological graph for flowcharts or pgfplots for function plots
     3. Saves output to backend/storage/{job_id}/generated.tex
     Tracks live stage: generate.
     """
@@ -35,14 +38,42 @@ def generate_tikz_code(job_id: str):
         job_id,
         "generate",
         "active",
-        "Synthesizing Okabe-Ito TikZ syntax and coordinate layout..."
+        "Synthesizing Okabe-Ito standalone LaTeX syntax and layout..."
     )
         
     try:
         with open(structure_path, "r", encoding="utf-8") as f:
             structure_data = json.load(f)
+
+        gen_tex_path = job_dir / "generated.tex"
+
+        # Check diagram type
+        if structure_data.get("diagram_type") == "plot":
+            plot_spec = PlotSpec.model_validate(structure_data)
+            final_tex = build_pgfplots_from_spec(plot_spec)
+
+            with open(gen_tex_path, "w", encoding="utf-8") as f:
+                f.write(final_tex)
+
+            curves_cnt = len(plot_spec.curves)
+            update_job_stage(
+                job_id,
+                "generate",
+                "completed",
+                f"Synthesized pgfplots standalone LaTeX ({curves_cnt} curve{'s' if curves_cnt != 1 else ''})"
+            )
+
+            return {
+                "job_id": job_id,
+                "template": "pgfplots",
+                "diagram_type": "plot",
+                "curves_count": curves_cnt,
+                "similarity_score": 1.0,
+                "tex": final_tex,
+                "tex_path": str(gen_tex_path)
+            }
             
-        # Match template if match.json not present
+        # Flowchart / Block Diagram path
         match_path = job_dir / "match.json"
         if match_path.exists():
             with open(match_path, "r", encoding="utf-8") as f:
@@ -71,7 +102,6 @@ def generate_tikz_code(job_id: str):
             legacy_op_path.unlink()
 
         # Save generated.tex
-        gen_tex_path = job_dir / "generated.tex"
         with open(gen_tex_path, "w", encoding="utf-8") as f:
             f.write(final_tex)
 

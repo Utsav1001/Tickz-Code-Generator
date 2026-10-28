@@ -34,7 +34,13 @@ def validate_tikz_syntax(tex_content: str) -> Tuple[bool, str]:
     if "\\begin{tikzpicture}" not in tex_content or "\\end{tikzpicture}" not in tex_content:
         errors.append("LaTeX Error: Missing \\begin{tikzpicture} or \\end{tikzpicture}.")
         
-    # 4. Check unescaped % or raw $ outside comments
+    # 4. Pgfplots axis check if axis is used
+    if "\\begin{axis}" in tex_content and "\\end{axis}" not in tex_content:
+        errors.append("LaTeX Error: Missing \\end{axis}.")
+    elif "\\end{axis}" in tex_content and "\\begin{axis}" not in tex_content:
+        errors.append("LaTeX Error: Missing \\begin{axis}.")
+        
+    # 5. Check unescaped % or raw $ outside comments
     lines = tex_content.splitlines()
     for idx, line in enumerate(lines, 1):
         # Look for raw undefined macros
@@ -271,9 +277,15 @@ def compile_and_self_correct(job_id: str, max_attempts: int = 3) -> Dict[str, An
                     retries=attempt
                 )
                 try:
-                    from ..schemas.structure import DiagramStructure
-                    struct_obj = DiagramStructure.model_validate(structure_data)
-                    new_tex = build_dynamic_tikz_from_structure(struct_obj)
+                    if structure_data.get("diagram_type") == "plot":
+                        from ..schemas.plot import PlotSpec
+                        from .plot_generator import build_pgfplots_from_spec
+                        plot_obj = PlotSpec.model_validate(structure_data)
+                        new_tex = build_pgfplots_from_spec(plot_obj)
+                    else:
+                        from ..schemas.structure import DiagramStructure
+                        struct_obj = DiagramStructure.model_validate(structure_data)
+                        new_tex = build_dynamic_tikz_from_structure(struct_obj)
                     with open(tex_path, "w", encoding="utf-8") as f:
                         f.write(new_tex)
                 except Exception:

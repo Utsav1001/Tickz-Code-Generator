@@ -115,13 +115,26 @@ def get_job_details(job_id: str):
     # Resolve granular per-stage tracking
     stages = resolve_job_stages(job_id, metadata, job_dir)
 
+    # Read structure.json if available
+    structure_data = None
+    struct_file = job_dir / "structure.json"
+    if struct_file.exists():
+        try:
+            with open(struct_file, "r", encoding="utf-8") as sf:
+                structure_data = json.load(sf)
+        except Exception:
+            pass
+
+    diagram_type = metadata.get("diagram_type") or (structure_data.get("diagram_type") if structure_data else "flowchart")
+
     return {
         "job_id": job_id,
         "status": status,
         "current_stage": metadata.get("current_stage"),
         "stages": stages,
+        "diagram_type": diagram_type,
         "filename": metadata.get("filename", original_filename),
-        "matched_template": match_data.get("matched_template", "flowchart"),
+        "matched_template": match_data.get("matched_template", "pgfplots" if diagram_type == "plot" else "flowchart"),
         "similarity_score": match_data.get("similarity_score", 1.0),
         "original_url": get_job_file_url(job_id, original_filename) if has_original else None,
         "cleaned_url": get_job_file_url(job_id, "cleaned.png") if has_cleaned else None,
@@ -133,6 +146,8 @@ def get_job_details(job_id: str):
         "original_tex": original_tex or tex_content,
         "is_edited": has_edited,
         "svg_content": svg_content,
+        "plot_spec": structure_data if diagram_type == "plot" else metadata.get("plot_spec"),
+        "structure": structure_data if diagram_type != "plot" else metadata.get("structure"),
         "error_log": metadata.get("error_log"),
         "metadata": metadata
     }

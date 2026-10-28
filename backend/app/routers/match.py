@@ -8,6 +8,7 @@ from ..services.job_stages import update_job_stage
 router = APIRouter(tags=["match"])
 
 
+@router.post("/jobs/{job_id}/match")
 @router.get("/jobs/{job_id}/match")
 def match_job_template(job_id: str):
     """
@@ -34,6 +35,27 @@ def match_job_template(job_id: str):
     )
     
     try:
+        with open(structure_path, "r", encoding="utf-8") as f:
+            struct_data = json.load(f)
+
+        if struct_data.get("diagram_type") == "plot":
+            match_result = {
+                "matched_template": "pgfplots",
+                "similarity_score": 1.0,
+                "diagram_type": "plot",
+                "reasoning": "Mathematical Cartesian function plot identified."
+            }
+            with open(match_path, "w", encoding="utf-8") as f:
+                json.dump(match_result, f, indent=2)
+
+            update_job_stage(
+                job_id,
+                "rag_match",
+                "completed",
+                "Selected 'pgfplots' function-plot engine"
+            )
+            return match_result
+
         match_result = match_template(structure_path)
         
         # Save to backend/storage/{job_id}/match.json

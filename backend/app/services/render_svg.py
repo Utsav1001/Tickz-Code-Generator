@@ -4,8 +4,9 @@ import subprocess
 import json
 import re
 import html
+import math
 from pathlib import Path
-from typing import Optional, Dict
+from typing import Optional, Dict, Any, List, Tuple
 
 from ..config import settings
 from ..schemas.structure import DiagramStructure
@@ -283,10 +284,318 @@ def generate_flowchart_vector_svg(tex_content: str, width: int = 560, height: in
     return svg
 
 
+def evaluate_curve_math(ctype: str, coeffs: Dict[str, float], x: float) -> Optional[float]:
+    """Safely evaluate mathematical curve y = f(x) for all 8 supported function types."""
+    try:
+        ctype = ctype.lower()
+        if ctype == "linear":
+            m = coeffs.get("a", coeffs.get("m", coeffs.get("slope", 1.0)))
+            b = coeffs.get("b", coeffs.get("c", coeffs.get("intercept", 0.0)))
+            return m * x + b
+        elif ctype == "polynomial":
+            # Check for numeric degree keys
+            deg_map = {}
+            for k, v in coeffs.items():
+                try:
+                    deg_map[int(k)] = float(v)
+                except ValueError:
+                    pass
+            if deg_map:
+                return sum(c * (x ** d) for d, c in deg_map.items())
+            a = coeffs.get("a", 1.0)
+            b = coeffs.get("b", 0.0)
+            c = coeffs.get("c", 0.0)
+            d = coeffs.get("d", 0.0)
+            return a * (x ** 3) + b * (x ** 2) + c * x + d if "d" in coeffs else a * (x ** 2) + b * x + c
+        elif ctype in ["sin", "cos", "tan"]:
+            a = coeffs.get("amplitude", coeffs.get("a", 1.0))
+            b = coeffs.get("frequency", coeffs.get("b", 1.0))
+            c = coeffs.get("phase", coeffs.get("c", 0.0))
+            d = coeffs.get("offset", coeffs.get("d", 0.0))
+            arg = b * x + c
+            if ctype == "sin":
+                return a * math.sin(arg) + d
+            elif ctype == "cos":
+                return a * math.cos(arg) + d
+            else:
+                cos_val = math.cos(arg)
+                if abs(cos_val) < 1e-4:
+                    return None
+                val = a * math.tan(arg) + d
+                return val if abs(val) < 50 else None
+        elif ctype == "exp":
+            a = coeffs.get("a", 1.0)
+            b = coeffs.get("b", 1.0)
+            c = coeffs.get("c", 0.0)
+            clamped_arg = max(-40.0, min(30.0, b * x))
+            return a * math.exp(clamped_arg) + c
+        elif ctype == "log":
+            a = coeffs.get("a", 1.0)
+            b = coeffs.get("b", 1.0)
+            c = coeffs.get("c", 0.0)
+            arg = b * x
+            if arg <= 0:
+                return None
+            return a * math.log(arg) + c
+        elif ctype == "abs":
+            a = coeffs.get("a", 1.0)
+            b = coeffs.get("b", 1.0)
+            c = coeffs.get("c", 0.0)
+            d = coeffs.get("d", 0.0)
+            return a * abs(b * x + c) + d
+        return x
+    except Exception:
+        return None
+
+
+def generate_vector_svg_from_plot_spec(spec: Any, width: int = 680, height: int = 460) -> str:
+    """
+    Generate a high-fidelity vector SVG programmatically from any PlotSpec.
+    Renders Cartesian axes, grid, ticks, labels, mathematical curves, and legend.
+    """
+    x_min, x_max = spec.x_range
+    if x_min >= x_max:
+        x_min, x_max = -5.0, 5.0
+
+    margin_left = 65
+    margin_right = 45
+    margin_top = 45 if spec.title else 30
+    margin_bottom = 45
+
+    plot_w = width - margin_left - margin_right
+    plot_h = height - margin_top - margin_bottom
+
+    # Determine y_min and y_max
+    if spec.y_range is not None:
+        y_min, y_max = spec.y_range
+    else:
+        # Evaluate curve values to auto-scale Y
+        samples = []
+        for c in spec.curves:
+            d_min = c.domain[0] if c.domain else x_min
+            d_max = c.domain[1] if c.domain else x_max
+            for i in range(41):
+                xv = d_min + (d_max - d_min) * (i / 40.0)
+                yv = evaluate_curve_math(c.type, c.coefficients or {}, xv)
+                if yv is not None and not math.isnan(yv) and not math.isinf(yv) and abs(yv) < 60:
+                    samples.append(yv)
+        if samples:
+            y_min = min(samples)
+            y_max = max(samples)
+            span = max(1.0, y_max - y_min)
+            y_min -= span * 0.12
+            y_max += span * 0.12
+        else:
+            y_min, y_max = -5.0, 5.0
+
+    if y_min >= y_max:
+        y_min, y_max = -5.0, 5.0
+
+    def to_svg_x(x: float) -> float:
+        return margin_left + (x - x_min) / (x_max - x_min) * plot_w
+
+    def to_svg_y(y: float) -> float:
+        return margin_top + (y_max - y) / (y_max - y_min) * plot_h
+
+    # Okabe-Ito Palette
+    palette = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#5A5A5A"]
+    named_colors = {
+        "otblue": "#0072B2",
+        "otorange": "#E69F00",
+        "otteal": "#009E73",
+        "otpurple": "#CC79A7",
+        "otvermilion": "#D55E00",
+        "otgray": "#5A5A5A",
+        "blue": "#0072B2",
+        "red": "#D55E00",
+        "green": "#009E73",
+        "orange": "#E69F00",
+        "purple": "#CC79A7"
+    }
+
+    # Generate grid lines & tick values
+    def calc_ticks(vmin: float, vmax: float, max_ticks: int = 7) -> List[float]:
+        span = vmax - vmin
+        raw_step = span / (max_ticks - 1)
+        magnitude = 10 ** math.floor(math.log10(raw_step)) if raw_step > 0 else 1.0
+        normalized = raw_step / magnitude
+        if normalized <= 1.5:
+            step = 1.0 * magnitude
+        elif normalized <= 3.5:
+            step = 2.0 * magnitude
+        elif normalized <= 7.5:
+            step = 5.0 * magnitude
+        else:
+            step = 10.0 * magnitude
+
+        start = math.ceil(vmin / step) * step
+        ticks = []
+        curr = start
+        while curr <= vmax + step * 0.01:
+            if abs(curr) < 1e-9:
+                ticks.append(0.0)
+            else:
+                ticks.append(round(curr, 4))
+            curr += step
+        return ticks
+
+    x_ticks = calc_ticks(x_min, x_max, 7)
+    y_ticks = calc_ticks(y_min, y_max, 7)
+
+    grid_elements = []
+    if spec.grid:
+        for xt in x_ticks:
+            sx = to_svg_x(xt)
+            grid_elements.append(f'  <line x1="{sx:.1f}" y1="{margin_top}" x2="{sx:.1f}" y2="{height - margin_bottom}" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3" />')
+        for yt in y_ticks:
+            sy = to_svg_y(yt)
+            grid_elements.append(f'  <line x1="{margin_left}" y1="{sy:.1f}" x2="{width - margin_right}" y2="{sy:.1f}" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3" />')
+
+    # Calculate Axis positions
+    if spec.axis_lines in ["middle", "center"] and (y_min <= 0 <= y_max):
+        axis_y_pos = to_svg_y(0.0)
+    else:
+        axis_y_pos = height - margin_bottom
+
+    if spec.axis_lines in ["middle", "center"] and (x_min <= 0 <= x_max):
+        axis_x_pos = to_svg_x(0.0)
+    else:
+        axis_x_pos = margin_left
+
+    axis_elements = [
+        # X Axis
+        f'  <line x1="{margin_left}" y1="{axis_y_pos:.1f}" x2="{width - margin_right + 12}" y2="{axis_y_pos:.1f}" stroke="#334155" stroke-width="1.8" marker-end="url(#axis-arrow)" />',
+        # Y Axis
+        f'  <line x1="{axis_x_pos:.1f}" y1="{height - margin_bottom}" x2="{axis_x_pos:.1f}" y2="{margin_top - 12}" stroke="#334155" stroke-width="1.8" marker-end="url(#axis-arrow)" />',
+    ]
+
+    # Axis Labels
+    xlbl = html.escape(spec.axis_labels.x.replace("$", "")) or "x"
+    ylbl = html.escape(spec.axis_labels.y.replace("$", "")) or "y"
+    axis_elements.append(f'  <text x="{width - margin_right + 22}" y="{axis_y_pos + 4:.1f}" font-size="13" font-weight="600" fill="#1e293b" font-style="italic">{xlbl}</text>')
+    axis_elements.append(f'  <text x="{axis_x_pos:.1f}" y="{margin_top - 18}" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b" font-style="italic">{ylbl}</text>')
+
+    # Tick marks and numbers
+    tick_elements = []
+    for xt in x_ticks:
+        if abs(xt) < 1e-9 and (y_min <= 0 <= y_max):
+            continue
+        sx = to_svg_x(xt)
+        tick_elements.append(f'  <line x1="{sx:.1f}" y1="{axis_y_pos - 3:.1f}" x2="{sx:.1f}" y2="{axis_y_pos + 3:.1f}" stroke="#334155" stroke-width="1.2" />')
+        tick_elements.append(f'  <text x="{sx:.1f}" y="{axis_y_pos + 16:.1f}" text-anchor="middle" font-size="11" fill="#64748b" font-family="monospace">{xt:g}</text>')
+
+    for yt in y_ticks:
+        if abs(yt) < 1e-9 and (x_min <= 0 <= x_max):
+            continue
+        sy = to_svg_y(yt)
+        tick_elements.append(f'  <line x1="{axis_x_pos - 3:.1f}" y1="{sy:.1f}" x2="{axis_x_pos + 3:.1f}" y2="{sy:.1f}" stroke="#334155" stroke-width="1.2" />')
+        tick_elements.append(f'  <text x="{axis_x_pos - 8:.1f}" y="{sy + 4:.1f}" text-anchor="end" font-size="11" fill="#64748b" font-family="monospace">{yt:g}</text>')
+
+    # Curves plotting
+    curve_elements = []
+    legend_items = []
+
+    for idx, curve in enumerate(spec.curves):
+        color_key = (curve.color or "").lower()
+        curve_color = named_colors.get(color_key, palette[idx % len(palette)])
+        stroke_dash = 'stroke-dasharray="5,5"' if curve.style == "dashed" else 'stroke-dasharray="2,3"' if curve.style == "dotted" else ""
+
+        c_xmin = curve.domain[0] if curve.domain else x_min
+        c_xmax = curve.domain[1] if curve.domain else x_max
+        if curve.type.lower() == "log" and c_xmin <= 0:
+            c_xmin = max(0.05, c_xmin)
+
+        steps = 180
+        paths = []
+        current_path = []
+        prev_y = None
+
+        for s in range(steps + 1):
+            xv = c_xmin + (c_xmax - c_xmin) * (s / float(steps))
+            yv = evaluate_curve_math(curve.type, curve.coefficients or {}, xv)
+            if yv is None or math.isnan(yv) or math.isinf(yv):
+                if current_path:
+                    paths.append(current_path)
+                    current_path = []
+                prev_y = None
+                continue
+
+            # Check for vertical asymptote jumps (like tan)
+            if prev_y is not None and abs(yv - prev_y) > (y_max - y_min) * 0.7:
+                if current_path:
+                    paths.append(current_path)
+                    current_path = []
+
+            # Clamp visually so SVG stays contained
+            clamped_y = max(y_min - (y_max - y_min) * 0.5, min(y_max + (y_max - y_min) * 0.5, yv))
+            sx = to_svg_x(xv)
+            sy = to_svg_y(clamped_y)
+            current_path.append((sx, sy))
+            prev_y = yv
+
+        if current_path:
+            paths.append(current_path)
+
+        for p in paths:
+            if len(p) >= 2:
+                d_str = "M " + " L ".join(f"{pt[0]:.1f} {pt[1]:.1f}" for pt in p)
+                curve_elements.append(f'  <path d="{d_str}" fill="none" stroke="{curve_color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" {stroke_dash} />')
+
+        if curve.label:
+            lbl_clean = html.escape(curve.label.replace("$", "").replace("\\", ""))
+            legend_items.append((curve_color, lbl_clean, curve.style))
+
+    # Legend box
+    legend_elements = []
+    if spec.legend and legend_items:
+        leg_w = max(110, max(len(it[1]) * 8 + 40 for it in legend_items))
+        leg_h = len(legend_items) * 22 + 14
+        leg_x = width - margin_right - leg_w - 10
+        leg_y = margin_top + 10
+        legend_elements.append(f'  <rect x="{leg_x}" y="{leg_y}" width="{leg_w}" height="{leg_h}" rx="6" fill="#ffffff" fill-opacity="0.92" stroke="#cbd5e1" stroke-width="1" />')
+        for i, (col, lbl, sty) in enumerate(legend_items):
+            iy = leg_y + 16 + i * 22
+            dash_attr = 'stroke-dasharray="3,3"' if sty == "dashed" else ""
+            legend_elements.append(f'  <line x1="{leg_x + 10}" y1="{iy - 4}" x2="{leg_x + 28}" y2="{iy - 4}" stroke="{col}" stroke-width="2.5" {dash_attr} />')
+            legend_elements.append(f'  <text x="{leg_x + 35}" y="{iy}" font-size="11" font-weight="500" fill="#334155">{lbl}</text>')
+
+    # Title
+    title_element = ""
+    if spec.title:
+        escaped_title = html.escape(spec.title.replace("$", ""))
+        title_element = f'  <text x="{width // 2}" y="{26}" text-anchor="middle" font-size="14" font-weight="700" fill="#0f172a">{escaped_title}</text>'
+
+    svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="100%" height="100%" style="background:#ffffff; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+  <defs>
+    <marker id="axis-arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#334155" />
+    </marker>
+  </defs>
+
+{title_element}
+
+  <!-- Grid Lines -->
+{chr(10).join(grid_elements)}
+
+  <!-- Axes -->
+{chr(10).join(axis_elements)}
+
+  <!-- Ticks & Labels -->
+{chr(10).join(tick_elements)}
+
+  <!-- Function Curves -->
+{chr(10).join(curve_elements)}
+
+  <!-- Legend -->
+{chr(10).join(legend_elements)}
+</svg>"""
+    return svg
+
+
 def pdf_to_svg(job_id: str) -> Optional[Path]:
     """
     Render output.pdf into scalable vector output.svg in backend/storage/{job_id}/.
-    Uses dvisvgm/pdf2svg if present, or dynamic DiagramStructure vector SVG generator.
+    Uses dvisvgm/pdf2svg if present, or dynamic DiagramStructure/PlotSpec vector SVG generator.
     """
     job_dir = settings.storage_dir / job_id
     if not job_dir.exists():
@@ -322,8 +631,15 @@ def pdf_to_svg(job_id: str) -> Optional[Path]:
         try:
             with open(structure_path, "r", encoding="utf-8") as f:
                 struct_data = json.load(f)
-            struct_obj = DiagramStructure.model_validate(struct_data)
-            vector_svg = generate_vector_svg_from_structure(struct_obj)
+
+            if struct_data.get("diagram_type") == "plot":
+                from ..schemas.plot import PlotSpec
+                plot_obj = PlotSpec.model_validate(struct_data)
+                vector_svg = generate_vector_svg_from_plot_spec(plot_obj)
+            else:
+                struct_obj = DiagramStructure.model_validate(struct_data)
+                vector_svg = generate_vector_svg_from_structure(struct_obj)
+
             with open(svg_path, "w", encoding="utf-8") as sf:
                 sf.write(vector_svg)
             try:
@@ -340,7 +656,17 @@ def pdf_to_svg(job_id: str) -> Optional[Path]:
         with open(tex_path, "r", encoding="utf-8") as f:
             tex_content = f.read()
 
-    vector_svg = generate_flowchart_vector_svg(tex_content)
+    if "\\begin{axis}" in tex_content or "pgfplots" in tex_content:
+        # Fallback plot vector generator
+        from ..schemas.plot import PlotSpec, CurveSpec
+        fallback_plot = PlotSpec(
+            x_range=(-5.0, 5.0),
+            curves=[CurveSpec(type="sin", coefficients={"amplitude": 1, "frequency": 1}, label="y = sin(x)")]
+        )
+        vector_svg = generate_vector_svg_from_plot_spec(fallback_plot)
+    else:
+        vector_svg = generate_flowchart_vector_svg(tex_content)
+
     with open(svg_path, "w", encoding="utf-8") as sf:
         sf.write(vector_svg)
     try:

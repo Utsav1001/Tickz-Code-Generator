@@ -19,7 +19,9 @@ import {
   Play,
   Loader2,
   FileQuestion,
-  Columns
+  Columns,
+  LineChart,
+  GitFork
 } from 'lucide-react';
 
 // Helper to convert SVG content or URL to a high-resolution PNG using HTML5 Canvas
@@ -643,6 +645,19 @@ export function ResultView({ job, onReset, onError }) {
           <div className="header-info">
             <div className="title-row flex items-center gap-2 flex-wrap">
               <h2 className="file-title">{job.filename || 'Hand-Drawn Sketch'}</h2>
+
+              {/* Diagram Type Badge */}
+              {(job.diagram_type === 'plot' || job.metadata?.diagram_type === 'plot' || job.plot_spec) ? (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-violet-50 text-violet-700 border border-violet-200 dark:bg-violet-950/60 dark:text-violet-300 dark:border-violet-800">
+                  <LineChart className="w-3.5 h-3.5 text-violet-500" />
+                  Function Plot
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800">
+                  <GitFork className="w-3.5 h-3.5 text-blue-500" />
+                  Flowchart
+                </span>
+              )}
               
               {/* Status Badge */}
               <span className={`status-badge ${isSuccess ? 'done' : isReview ? 'needs_manual_review' : 'processing'}`}>
@@ -668,12 +683,20 @@ export function ResultView({ job, onReset, onError }) {
 
             <p className="subtitle flex items-center flex-wrap gap-x-2 gap-y-1 mt-0.5">
               <span>
-                Template: <strong className="text-slate-800 dark:text-slate-200">{job.matched_template}</strong>
+                Engine: <strong className="text-slate-800 dark:text-slate-200">{(job.diagram_type === 'plot' || job.plot_spec) ? 'pgfplots' : job.matched_template}</strong>
               </span>
               <span>&bull;</span>
               <span>
                 Job ID: <code className="font-mono text-slate-500">{(job.job_id || '').slice(0, 8)}</code>
               </span>
+              {job.plot_spec?.curves?.length > 0 && (
+                <>
+                  <span>&bull;</span>
+                  <span>
+                    Curves: <strong className="text-slate-800 dark:text-slate-200">{job.plot_spec.curves.length}</strong> ({job.plot_spec.curves.map(c => c.type).join(', ')})
+                  </span>
+                </>
+              )}
             </p>
           </div>
 

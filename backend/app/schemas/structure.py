@@ -39,5 +39,6 @@ class Edge(BaseModel):
 
 
 class DiagramStructure(BaseModel):
+    diagram_type: Literal["flowchart", "block_diagram"] = "flowchart"
     nodes: List[Node] = Field(default_factory=list, description="List of flowchart/diagram nodes")
     edges: List[Edge] = Field(default_factory=list, description="List of directed flow edges")

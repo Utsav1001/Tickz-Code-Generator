@@ -10,7 +10,8 @@ from typing import Dict, Any, Tuple, Optional, List
 
 from ..config import settings
 from ..schemas.structure import DiagramStructure, Node, Edge, ApproxPosition
-from .render_svg import generate_vector_svg_from_structure, svg_to_png
+from ..schemas.plot import PlotSpec, CurveSpec, AxisLabels
+from .render_svg import generate_vector_svg_from_structure, generate_vector_svg_from_plot_spec, svg_to_png
 from .compile_tex import create_minimal_valid_pdf
 
 MAX_SOURCE_SIZE = 50 * 1024  # 50 KB
@@ -70,7 +71,13 @@ def validate_tex_source_syntax(tex: str) -> Tuple[bool, Optional[int], str, str]
     if "\\end{tikzpicture}" not in tex:
         return False, len(lines), "Missing \\end{tikzpicture} environment.", f"! LaTeX Error at line {len(lines)}: Missing \\end{tikzpicture}."
 
-    # 3. Track curly braces per line with stack
+    # 3. Pgfplots axis environment check
+    if "\\begin{axis}" in tex and "\\end{axis}" not in tex:
+        return False, len(lines), "Missing \\end{axis} directive.", f"! LaTeX Error at line {len(lines)}: Missing \\end{axis}."
+    elif "\\end{axis}" in tex and "\\begin{axis}" not in tex:
+        return False, 1, "Missing \\begin{axis} directive.", "! LaTeX Error: Missing \\begin{axis}."
+
+    # 4. Track curly braces per line with stack
     brace_stack = []  # list of line numbers
     for idx, line in enumerate(lines, 1):
         # Strip comments
@@ -89,7 +96,7 @@ def validate_tex_source_syntax(tex: str) -> Tuple[bool, Optional[int], str, str]
         log_msg = f"! LaTeX Error at line {err_line}: Unclosed curly brace '{{' (reached end of file without matching '}}').\nl.{err_line} {lines[err_line - 1]}"
         return False, err_line, "Unclosed curly brace '{' (missing matching '}').", log_msg
 
-    # 4. Check for TikZ statement semicolon termination
+    # 5. Check for TikZ / pgfplots statement semicolon termination
     in_tikz = False
     statement_start_line = None
     accumulated_statement = ""
@@ -106,18 +113,18 @@ def validate_tex_source_syntax(tex: str) -> Tuple[bool, Optional[int], str, str]
             in_tikz = False
             if statement_start_line and not accumulated_statement.endswith(";"):
                 log_msg = f"! LaTeX Error at line {statement_start_line}: TikZ statement not terminated with a semicolon ';'.\nl.{statement_start_line} {lines[statement_start_line - 1]}"
-                return False, statement_start_line, "Missing closing semicolon ';' on TikZ command.", log_msg
+                return False, statement_start_line, "Missing closing semicolon ';' on TikZ/pgfplots command.", log_msg
             statement_start_line = None
             accumulated_statement = ""
             continue
 
         if in_tikz:
-            # Check if this line starts a new TikZ command
-            is_new_cmd = any(stripped.startswith(cmd) for cmd in ["\\node", "\\draw", "\\path", "\\fill", "\\filldraw", "\\coordinate"])
+            # Check if this line starts a new TikZ or pgfplots command requiring semicolon
+            is_new_cmd = any(stripped.startswith(cmd) for cmd in ["\\node", "\\draw", "\\path", "\\fill", "\\filldraw", "\\coordinate", "\\addplot"])
             if is_new_cmd:
                 if statement_start_line and not accumulated_statement.rstrip().endswith(";"):
                     log_msg = f"! LaTeX Error at line {statement_start_line}: Previous TikZ statement missing closing semicolon ';'.\nl.{statement_start_line} {lines[statement_start_line - 1]}"
-                    return False, statement_start_line, "Missing closing semicolon ';' on TikZ command.", log_msg
+                    return False, statement_start_line, "Missing closing semicolon ';' on TikZ/pgfplots command.", log_msg
                 statement_start_line = idx
                 accumulated_statement = stripped
             elif statement_start_line:
@@ -141,10 +148,122 @@ def validate_tex_source_syntax(tex: str) -> Tuple[bool, Optional[int], str, str]
 
 def update_svg_from_recompiled_tex(job_dir: Path, tex: str) -> str:
     """
-    Parse the updated TikZ code, synchronize node labels and edge labels with DiagramStructure,
+    Parse the updated TikZ/pgfplots code, synchronize labels and parameters,
     and regenerate vector SVG.
     """
-    # 1. Extract nodes: \node[style] (id) [pos] {label};
+    # 1. Pgfplots function plot handling
+    if "\\begin{axis}" in tex or "pgfplots" in tex:
+        struct_path = job_dir / "structure.json"
+        plot_spec = None
+        if struct_path.exists():
+            try:
+                with open(struct_path, "r", encoding="utf-8") as sf:
+                    sdata = json.load(sf)
+                if sdata.get("diagram_type") == "plot":
+                    plot_spec = PlotSpec.model_validate(sdata)
+            except Exception:
+                plot_spec = None
+
+        m_title = re.search(r"title=\{([^}]*)\}", tex)
+        title = m_title.group(1).strip() if m_title else (plot_spec.title if plot_spec else None)
+
+        m_xlbl = re.search(r"xlabel=\{([^}]*)\}", tex)
+        xlbl = m_xlbl.group(1).strip() if m_xlbl else (plot_spec.axis_labels.x if plot_spec else "$x$")
+        m_ylbl = re.search(r"ylabel=\{([^}]*)\}", tex)
+        ylbl = m_ylbl.group(1).strip() if m_ylbl else (plot_spec.axis_labels.y if plot_spec else "$y$")
+
+        m_xmin = re.search(r"xmin=([0-9\.\-]+)", tex)
+        m_xmax = re.search(r"xmax=([0-9\.\-]+)", tex)
+        x_min = float(m_xmin.group(1)) if m_xmin else (plot_spec.x_range[0] if plot_spec else -5.0)
+        x_max = float(m_xmax.group(1)) if m_xmax else (plot_spec.x_range[1] if plot_spec else 5.0)
+
+        m_ymin = re.search(r"ymin=([0-9\.\-]+)", tex)
+        m_ymax = re.search(r"ymax=([0-9\.\-]+)", tex)
+        y_range = None
+        if m_ymin and m_ymax:
+            y_range = (float(m_ymin.group(1)), float(m_ymax.group(1)))
+        elif plot_spec and plot_spec.y_range:
+            y_range = plot_spec.y_range
+
+        curve_blocks = re.findall(
+            r"\\addplot\s*(?:\[([^\]]*)\])?\s*\{([^}]*)\}\s*;\s*(?:\\addlegendentry\s*\{([^}]*)\})?",
+            tex
+        )
+        if curve_blocks:
+            curves = []
+            for idx, (opts, expr, leg) in enumerate(curve_blocks):
+                expr_clean = expr.strip().lower()
+                ctype = "polynomial"
+                coeffs = {}
+                if "sin" in expr_clean:
+                    ctype = "sin"
+                    coeffs = {"amplitude": 1.0, "frequency": 1.0}
+                elif "cos" in expr_clean:
+                    ctype = "cos"
+                    coeffs = {"amplitude": 1.0, "frequency": 1.0}
+                elif "tan" in expr_clean:
+                    ctype = "tan"
+                elif "exp" in expr_clean:
+                    ctype = "exp"
+                    coeffs = {"a": 1.0, "b": 1.0}
+                elif "ln" in expr_clean or "log" in expr_clean:
+                    ctype = "log"
+                elif "abs" in expr_clean:
+                    ctype = "abs"
+                elif "x^2" in expr_clean:
+                    ctype = "polynomial"
+                    coeffs = {"2": 1.0, "0": 0.0}
+                elif "x" in expr_clean and "^" not in expr_clean:
+                    ctype = "linear"
+                    coeffs = {"a": 1.0, "b": 0.0}
+
+                if plot_spec and idx < len(plot_spec.curves):
+                    orig_c = plot_spec.curves[idx]
+                    ctype = orig_c.type
+                    coeffs = orig_c.coefficients
+
+                m_dom = re.search(r"domain=([0-9\.\-]+):([0-9\.\-]+)", opts or "")
+                c_dom = (float(m_dom.group(1)), float(m_dom.group(2))) if m_dom else None
+
+                curves.append(CurveSpec(
+                    type=ctype,
+                    coefficients=coeffs,
+                    label=leg.strip() if leg else (plot_spec.curves[idx].label if (plot_spec and idx < len(plot_spec.curves)) else None),
+                    domain=c_dom
+                ))
+            updated_plot = PlotSpec(
+                title=title,
+                axis_labels=AxisLabels(x=xlbl, y=ylbl),
+                x_range=(x_min, x_max),
+                y_range=y_range,
+                curves=curves
+            )
+        elif plot_spec:
+            updated_plot = plot_spec
+            updated_plot.title = title
+            updated_plot.axis_labels = AxisLabels(x=xlbl, y=ylbl)
+            updated_plot.x_range = (x_min, x_max)
+            if y_range:
+                updated_plot.y_range = y_range
+        else:
+            updated_plot = PlotSpec(
+                title=title,
+                axis_labels=AxisLabels(x=xlbl, y=ylbl),
+                x_range=(x_min, x_max),
+                y_range=y_range,
+                curves=[CurveSpec(type="sin", coefficients={"amplitude": 1, "frequency": 1}, label="y = sin(x)")]
+            )
+
+        vector_svg = generate_vector_svg_from_plot_spec(updated_plot)
+        svg_path = job_dir / "output.svg"
+        svg_path.write_text(vector_svg, encoding="utf-8")
+        try:
+            svg_to_png(job_dir.name)
+        except Exception:
+            pass
+        return vector_svg
+
+    # 2. Extract flowchart nodes: \node[style] (id) [pos] {label};
     node_pattern = re.compile(
         r'\\node\s*(?:\[(?P<style>[^\]]*)\])?\s*\((?P<id>[a-zA-Z0-9_\.-]+)\)\s*(?:\[(?P<pos>[^\]]*)\])?\s*\{(?P<label>[^}]*)\}\s*;'
     )

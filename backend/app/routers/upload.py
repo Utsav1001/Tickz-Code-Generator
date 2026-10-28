@@ -109,7 +109,12 @@ async def upload_sketch(
                 extraction_error = note
             stages["vlm_extract"]["status"] = "completed"
             stages["vlm_extract"]["retries"] = extraction_retries
-            stages["vlm_extract"]["detail"] = f"Topological graph extracted ({len(diagram_struct.nodes)} nodes, {len(diagram_struct.edges)} edges)"
+            dtype = structure_data.get("diagram_type", "flowchart")
+            if dtype == "plot":
+                curves_cnt = len(structure_data.get("curves", []))
+                stages["vlm_extract"]["detail"] = f"Function plot extracted ({curves_cnt} curve{'s' if curves_cnt != 1 else ''})"
+            else:
+                stages["vlm_extract"]["detail"] = f"Topological graph extracted ({len(structure_data.get('nodes', []))} nodes, {len(structure_data.get('edges', []))} edges)"
             update_job_stage(job_id, "vlm_extract", "completed", stages["vlm_extract"]["detail"], retries=extraction_retries)
         except Exception as e:
             extraction_error = str(e)
@@ -118,6 +123,7 @@ async def upload_sketch(
             update_job_stage(job_id, "vlm_extract", "failed", "VLM graph extraction failed", error=extraction_error)
             
     # 4. Save job metadata
+    diagram_type = structure_data.get("diagram_type", "flowchart") if structure_data else "flowchart"
     meta = {
         "job_id": job_id,
         "filename": file.filename,
@@ -125,6 +131,7 @@ async def upload_sketch(
         "cleaned_file": "cleaned.png",
         "deruling_enabled": use_deruling,
         "cleaned_shape": list(cleaned_img.shape),
+        "diagram_type": diagram_type,
         "structure_extracted": structure_data is not None,
         "vlm_retries": extraction_retries,
         "vlm_error": extraction_error,
