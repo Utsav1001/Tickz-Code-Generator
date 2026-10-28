@@ -75,6 +75,22 @@ class CurveSpec(BaseModel):
         return None
 
 
+class MarkedPoint(BaseModel):
+    x: float = Field(..., description="X coordinate of the marked point")
+    y: float = Field(..., description="Y coordinate of the marked point")
+    label: Optional[str] = Field(None, description="Optional label for the point, e.g. 'vertex (3, -12.5)' or '(-2, 0)'")
+    color: Optional[str] = Field(None, description="Optional color name for the point marker")
+    pos: Optional[str] = Field("above right", description="Position of label relative to marker: 'above', 'below', 'left', 'right', 'above right', 'above left', 'below right', 'below left'")
+
+    @field_validator("x", "y", mode="before")
+    @classmethod
+    def parse_coordinate(cls, v):
+        try:
+            return float(v)
+        except (ValueError, TypeError):
+            return 0.0
+
+
 class PlotSpec(BaseModel):
     diagram_type: Literal["plot"] = "plot"
     title: Optional[str] = Field(None, description="Optional title above the plot")
@@ -83,6 +99,7 @@ class PlotSpec(BaseModel):
     y_range: Optional[Tuple[float, float]] = Field(None, description="Optional plot vertical range [y_min, y_max]")
     grid: bool = Field(True, description="Whether grid lines are visible")
     curves: List[CurveSpec] = Field(..., min_length=1, description="List of function curves on this plot")
+    marked_points: List[MarkedPoint] = Field(default_factory=list, description="Annotated points/coordinates on the curve or grid (e.g. vertex, intercepts, roots)")
     legend: bool = Field(True, description="Whether to display legend if curves have labels")
     legend_pos: Optional[str] = Field("north east", description="Legend position: 'north east', 'north west', 'south east', 'south west'")
     axis_lines: Literal["middle", "box", "left"] = Field("middle", description="Axis style: 'middle' (axes cross at origin) or 'box'/'left'")

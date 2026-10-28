@@ -348,10 +348,59 @@ def evaluate_curve_math(ctype: str, coeffs: Dict[str, float], x: float) -> Optio
         return None
 
 
+def format_svg_math_text(text: str) -> str:
+    """
+    Format LaTeX math expressions, exponents (e.g. x^2 -> x²),
+    and coordinate labels cleanly for SVG text display.
+    """
+    if not text:
+        return ""
+    s = text.strip()
+    if s.startswith("$") and s.endswith("$"):
+        s = s[1:-1].strip()
+
+    # Handle annotated point text like "vertex (3, -12.5)" or "vertex = (3, -12.5)"
+    m_annot = re.match(r"^([a-zA-Z\s]+?)\s*(=?\s*\([^\)]+\))$", s)
+    if m_annot:
+        desc = m_annot.group(1).strip()
+        coords = m_annot.group(2).strip()
+        return f"{desc} {coords}"
+
+    # Unicode superscript dictionary for crisp math exponents in SVG
+    superscript_map = {
+        "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴",
+        "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
+        "+": "⁺", "-": "⁻", "=": "⁼", "(": "⁽", ")": "⁾",
+        "n": "ⁿ", "i": "ⁱ", "x": "ˣ", "y": "ʸ"
+    }
+
+    def replace_power(match):
+        power_chars = match.group(1)
+        return "".join(superscript_map.get(ch, ch) for ch in power_chars)
+
+    # Convert ^2, ^{2}, ^x, etc. into superscripts
+    s = re.sub(r"\^{([^}]+)}", replace_power, s)
+    s = re.sub(r"\^([0-9a-zA-Z\+\-]+)", replace_power, s)
+
+    # Clean standard LaTeX commands
+    s = re.sub(r"\\text\{([^}]*)\}", r"\1", s)
+    s = s.replace(r"\sin", "sin").replace(r"\cos", "cos").replace(r"\tan", "tan")
+    s = s.replace(r"\exp", "exp").replace(r"\ln", "ln").replace(r"\log", "log")
+    s = s.replace(r"\cdot", "·").replace(r"\times", "×")
+    s = s.replace(r"\\", "")
+    s = s.replace("~", " ")
+    return html.escape(s)
+
+
 def generate_vector_svg_from_plot_spec(spec: Any, width: int = 680, height: int = 460) -> str:
     """
     Generate a high-fidelity vector SVG programmatically from any PlotSpec.
-    Renders Cartesian axes, grid, ticks, labels, mathematical curves, and legend.
+    Features:
+      - Title placed strictly above the plot area (never overlapping y-axis label)
+      - Axis on top: grid & ticks never hidden by plotted curves
+      - Clean clipping of curves to the designated [x_range, y_range]
+      - Rendering of annotated marked_points (vertices, intercepts, roots) as dots + labels
+      - Proper exponent formatting (e.g. x^2 -> x², e^x -> eˣ)
     """
     x_min, x_max = spec.x_range
     if x_min >= x_max:
@@ -359,7 +408,8 @@ def generate_vector_svg_from_plot_spec(spec: Any, width: int = 680, height: int 
 
     margin_left = 65
     margin_right = 45
-    margin_top = 45 if spec.title else 30
+    # Ample top margin so title and y-axis top arrow never collide
+    margin_top = 62 if spec.title else 34
     margin_bottom = 45
 
     plot_w = width - margin_left - margin_right
@@ -410,7 +460,8 @@ def generate_vector_svg_from_plot_spec(spec: Any, width: int = 680, height: int 
         "red": "#D55E00",
         "green": "#009E73",
         "orange": "#E69F00",
-        "purple": "#CC79A7"
+        "purple": "#CC79A7",
+        "black": "#0f172a"
     }
 
     # Generate grid lines & tick values
@@ -462,18 +513,19 @@ def generate_vector_svg_from_plot_spec(spec: Any, width: int = 680, height: int 
     else:
         axis_x_pos = margin_left
 
+    # Axes lines with arrowheads
     axis_elements = [
         # X Axis
-        f'  <line x1="{margin_left}" y1="{axis_y_pos:.1f}" x2="{width - margin_right + 12}" y2="{axis_y_pos:.1f}" stroke="#334155" stroke-width="1.8" marker-end="url(#axis-arrow)" />',
+        f'  <line x1="{margin_left}" y1="{axis_y_pos:.1f}" x2="{width - margin_right + 14}" y2="{axis_y_pos:.1f}" stroke="#334155" stroke-width="1.8" marker-end="url(#axis-arrow)" />',
         # Y Axis
-        f'  <line x1="{axis_x_pos:.1f}" y1="{height - margin_bottom}" x2="{axis_x_pos:.1f}" y2="{margin_top - 12}" stroke="#334155" stroke-width="1.8" marker-end="url(#axis-arrow)" />',
+        f'  <line x1="{axis_x_pos:.1f}" y1="{height - margin_bottom}" x2="{axis_x_pos:.1f}" y2="{margin_top - 8}" stroke="#334155" stroke-width="1.8" marker-end="url(#axis-arrow)" />',
     ]
 
-    # Axis Labels
-    xlbl = html.escape(spec.axis_labels.x.replace("$", "")) or "x"
-    ylbl = html.escape(spec.axis_labels.y.replace("$", "")) or "y"
-    axis_elements.append(f'  <text x="{width - margin_right + 22}" y="{axis_y_pos + 4:.1f}" font-size="13" font-weight="600" fill="#1e293b" font-style="italic">{xlbl}</text>')
-    axis_elements.append(f'  <text x="{axis_x_pos:.1f}" y="{margin_top - 18}" text-anchor="middle" font-size="13" font-weight="600" fill="#1e293b" font-style="italic">{ylbl}</text>')
+    # Axis Labels - placed beside arrowheads so they never overlap the title
+    xlbl = format_svg_math_text(spec.axis_labels.x) or "x"
+    ylbl = format_svg_math_text(spec.axis_labels.y) or "y"
+    axis_elements.append(f'  <text x="{width - margin_right + 24}" y="{axis_y_pos + 4:.1f}" font-size="13" font-weight="600" fill="#1e293b" font-style="italic">{xlbl}</text>')
+    axis_elements.append(f'  <text x="{axis_x_pos + 12:.1f}" y="{margin_top + 4:.1f}" text-anchor="start" font-size="13" font-weight="600" fill="#1e293b" font-style="italic">{ylbl}</text>')
 
     # Tick marks and numbers
     tick_elements = []
@@ -482,16 +534,16 @@ def generate_vector_svg_from_plot_spec(spec: Any, width: int = 680, height: int 
             continue
         sx = to_svg_x(xt)
         tick_elements.append(f'  <line x1="{sx:.1f}" y1="{axis_y_pos - 3:.1f}" x2="{sx:.1f}" y2="{axis_y_pos + 3:.1f}" stroke="#334155" stroke-width="1.2" />')
-        tick_elements.append(f'  <text x="{sx:.1f}" y="{axis_y_pos + 16:.1f}" text-anchor="middle" font-size="11" fill="#64748b" font-family="monospace">{xt:g}</text>')
+        tick_elements.append(f'  <text x="{sx:.1f}" y="{axis_y_pos + 16:.1f}" text-anchor="middle" font-size="11" fill="#475569" font-family="monospace">{xt:g}</text>')
 
     for yt in y_ticks:
         if abs(yt) < 1e-9 and (x_min <= 0 <= x_max):
             continue
         sy = to_svg_y(yt)
         tick_elements.append(f'  <line x1="{axis_x_pos - 3:.1f}" y1="{sy:.1f}" x2="{axis_x_pos + 3:.1f}" y2="{sy:.1f}" stroke="#334155" stroke-width="1.2" />')
-        tick_elements.append(f'  <text x="{axis_x_pos - 8:.1f}" y="{sy + 4:.1f}" text-anchor="end" font-size="11" fill="#64748b" font-family="monospace">{yt:g}</text>')
+        tick_elements.append(f'  <text x="{axis_x_pos - 8:.1f}" y="{sy + 4:.1f}" text-anchor="end" font-size="11" fill="#475569" font-family="monospace">{yt:g}</text>')
 
-    # Curves plotting
+    # Curves plotting (clipped cleanly inside plot-clip)
     curve_elements = []
     legend_items = []
 
@@ -539,11 +591,31 @@ def generate_vector_svg_from_plot_spec(spec: Any, width: int = 680, height: int 
         for p in paths:
             if len(p) >= 2:
                 d_str = "M " + " L ".join(f"{pt[0]:.1f} {pt[1]:.1f}" for pt in p)
-                curve_elements.append(f'  <path d="{d_str}" fill="none" stroke="{curve_color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" {stroke_dash} />')
+                curve_elements.append(f'    <path d="{d_str}" fill="none" stroke="{curve_color}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" {stroke_dash} />')
 
         if curve.label:
-            lbl_clean = html.escape(curve.label.replace("$", "").replace("\\", ""))
+            lbl_clean = format_svg_math_text(curve.label)
             legend_items.append((curve_color, lbl_clean, curve.style))
+
+    # Marked Points (Annotated coordinates, roots, vertices, intercepts)
+    marked_elements = []
+    if getattr(spec, "marked_points", None):
+        for pt in spec.marked_points:
+            # Render if inside visible axis bounds
+            if (x_min - 0.5) <= pt.x <= (x_max + 0.5) and (y_min - 0.5) <= pt.y <= (y_max + 0.5):
+                sx = to_svg_x(pt.x)
+                sy = to_svg_y(pt.y)
+                pt_col = named_colors.get((pt.color or "").lower(), "#0f172a")
+                marked_elements.append(f'  <circle cx="{sx:.1f}" cy="{sy:.1f}" r="3.5" fill="{pt_col}" stroke="#ffffff" stroke-width="1.2" />')
+                if pt.label:
+                    lbl_clean = format_svg_math_text(pt.label)
+                    pos = (pt.pos or "above right").lower()
+                    dx, dy, anchor = 8, -6, "start"
+                    if "left" in pos:
+                        dx, anchor = -8, "end"
+                    if "below" in pos:
+                        dy = 14
+                    marked_elements.append(f'  <text x="{sx + dx:.1f}" y="{sy + dy:.1f}" text-anchor="{anchor}" font-size="11" font-weight="600" fill="#0f172a">{lbl_clean}</text>')
 
     # Legend box
     legend_elements = []
@@ -559,17 +631,20 @@ def generate_vector_svg_from_plot_spec(spec: Any, width: int = 680, height: int 
             legend_elements.append(f'  <line x1="{leg_x + 10}" y1="{iy - 4}" x2="{leg_x + 28}" y2="{iy - 4}" stroke="{col}" stroke-width="2.5" {dash_attr} />')
             legend_elements.append(f'  <text x="{leg_x + 35}" y="{iy}" font-size="11" font-weight="500" fill="#334155">{lbl}</text>')
 
-    # Title
+    # Title - strictly positioned above the plot area (never overlapping y-axis label)
     title_element = ""
     if spec.title:
-        escaped_title = html.escape(spec.title.replace("$", ""))
-        title_element = f'  <text x="{width // 2}" y="{26}" text-anchor="middle" font-size="14" font-weight="700" fill="#0f172a">{escaped_title}</text>'
+        formatted_title = format_svg_math_text(spec.title)
+        title_element = f'  <text x="{width // 2}" y="{26}" text-anchor="middle" font-size="15" font-weight="700" fill="#0f172a">{formatted_title}</text>'
 
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="100%" height="100%" style="background:#ffffff; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
   <defs>
     <marker id="axis-arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
       <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#334155" />
     </marker>
+    <clipPath id="plot-clip">
+      <rect x="{margin_left}" y="{margin_top}" width="{plot_w}" height="{plot_h}" />
+    </clipPath>
   </defs>
 
 {title_element}
@@ -577,14 +652,19 @@ def generate_vector_svg_from_plot_spec(spec: Any, width: int = 680, height: int 
   <!-- Grid Lines -->
 {chr(10).join(grid_elements)}
 
-  <!-- Axes -->
+  <!-- Function Curves (Clipped cleanly to plot area) -->
+  <g clip-path="url(#plot-clip)">
+{chr(10).join(curve_elements)}
+  </g>
+
+  <!-- Axes (Drawn on top of curves so ticks & lines are never hidden) -->
 {chr(10).join(axis_elements)}
 
-  <!-- Ticks & Labels -->
+  <!-- Ticks & Labels (Axis on Top) -->
 {chr(10).join(tick_elements)}
 
-  <!-- Function Curves -->
-{chr(10).join(curve_elements)}
+  <!-- Marked Points (Vertices, Intercepts, Roots) -->
+{chr(10).join(marked_elements)}
 
   <!-- Legend -->
 {chr(10).join(legend_elements)}

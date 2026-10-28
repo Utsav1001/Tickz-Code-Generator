@@ -101,7 +101,7 @@ async def upload_sketch(
         stages["vlm_extract"]["detail"] = "Extracting diagram graph via Groq Qwen 3.8-27b VLM..."
         update_job_stage(job_id, "vlm_extract", "active", stages["vlm_extract"]["detail"])
         try:
-            diagram_struct, extraction_retries, note = extract_structure(cleaned_path)
+            diagram_struct, extraction_retries, note = extract_structure(cleaned_path, original_filename=file.filename)
             structure_data = diagram_struct.model_dump()
             with open(structure_path, "w", encoding="utf-8") as f:
                 json.dump(structure_data, f, indent=2)

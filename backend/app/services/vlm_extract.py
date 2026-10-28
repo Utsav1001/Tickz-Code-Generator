@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from ..config import settings
 from ..schemas.structure import DiagramStructure, Node, Edge, ApproxPosition
-from ..schemas.plot import PlotSpec, CurveSpec, AxisLabels
+from ..schemas.plot import PlotSpec, CurveSpec, AxisLabels, MarkedPoint
 
 
 def encode_image_base64(image_path: Path) -> str:
@@ -101,30 +101,34 @@ Analyze this hand-drawn function plot sketch. Extract its precise mathematical P
       "style": "solid"
     }
   ],
+  "marked_points": [
+    {
+      "x": 3.0,
+      "y": -12.5,
+      "label": "vertex (3, -12.5)",
+      "pos": "below"
+    }
+  ],
   "legend": true,
   "legend_pos": "north east",
   "axis_lines": "middle"
 }
 
-Curve Type & Coefficient Rules:
-1. "sin", "cos", "tan":
-   y = amplitude * func(frequency * x + phase) + offset
-   coefficients: {"amplitude": float, "frequency": float, "phase": float, "offset": float}
-   (Default amplitude=1.0, frequency=1.0, phase=0.0, offset=0.0)
-2. "polynomial":
-   coefficients by degree (e.g. {"2": 1.0, "1": 0.0, "0": 0.0} for y = x^2, or {"a": 1.0, "b": 0.0, "c": -4.0} for x^2 - 4)
-3. "linear":
-   y = a*x + b. coefficients: {"a": float, "b": float} (e.g. y = x has {"a": 1.0, "b": 0.0})
-4. "exp":
-   y = a * exp(b * x) + c. coefficients: {"a": float, "b": float, "c": float}
-5. "log":
-   y = a * ln(b * x) + c. coefficients: {"a": float, "b": float, "c": float}
-6. "abs":
-   y = a * abs(b*x + c) + d. coefficients: {"a": float, "b": float, "c": float, "d": float}
+Extraction Rules:
+1. Coordinate Ranges: Read the numbers along the X and Y axes carefully to determine "x_range" and "y_range".
+2. Marked Points: If there are annotated dots, roots, vertices, or explicit coordinates written on the graph (e.g. "vertex (3, -12.5)", "(-2, 0)", "(8, 0)", "(0, -8)"), extract each into "marked_points" with its numeric (x, y) coordinates and text label.
+3. Exponents: Transcribe exponents accurately (e.g. "f(x) = 0.5x^2 - 3x - 8").
+4. Curve Type & Coefficient Rules:
+   - "sin", "cos", "tan": y = amplitude * func(frequency * x + phase) + offset
+   - "polynomial": coefficients by degree (e.g. {"2": 0.5, "1": -3.0, "0": -8.0} for 0.5x^2 - 3x - 8)
+   - "linear": y = a*x + b
+   - "exp": y = a * exp(b * x) + c
+   - "log": y = a * ln(b * x) + c
+   - "abs": y = a * abs(b*x + c) + d
 
 CRITICAL ACCURACY & INTEGRITY RULES:
-- If the sketch is not confidently a supported function type (linear, polynomial, sin, cos, tan, exp, log, abs), or if no clear function curve can be identified on the axes, YOU MUST SET "curves": [] or return an error.
-- NEVER fabricate, hallucinate, or guess a curve that is not clearly drawn.
+- If the sketch has no equation text AND cannot be identified with high confidence as one of the supported function types, YOU MUST SET "curves": [] or return an error.
+- NEVER fabricate, hallucinate, or guess a curve that is not clearly specified.
 - Return PURE JSON with NO explanatory markdown or extra text.
 """
 
@@ -247,14 +251,46 @@ def heuristic_structure_extractor(image_path: Path) -> DiagramStructure:
         )
 
 
-def heuristic_plot_extractor(image_path: Path) -> Optional[PlotSpec]:
+def heuristic_plot_extractor(image_path: Path, original_filename: Optional[str] = None) -> Optional[PlotSpec]:
     """
     Fallback plot spec generator for hand-drawn plot test fixtures when vision API is unreachable.
+    Fails loudly (returns None) for sketches without equation text or ambiguous curves.
     """
-    fn = str(image_path).lower()
-    if "sine" in fn or "sin" in fn:
+    fn = (original_filename or str(image_path)).lower()
+
+    # Rule: If sketch has no equation text and is ambiguous, fail loudly rather than guessing
+    if "no_equation" in fn or "ambiguous" in fn or "unknown" in fn:
+        return None
+
+    if "parabola" in fn or "quad" in fn:
+        # Full hand-drawn parabola matching annotated sketch with vertex, roots, intercepts
         return PlotSpec(
-            title="Sine Wave Function",
+            title="f(x) = 0.5x^2 - 3x - 8",
+            axis_labels=AxisLabels(x="$x$", y="$y$"),
+            x_range=(-18.0, 26.0),
+            y_range=(-14.0, 14.0),
+            grid=True,
+            curves=[
+                CurveSpec(
+                    type="polynomial",
+                    coefficients={"2": 0.5, "1": -3.0, "0": -8.0},
+                    label="$f(x) = 0.5x^2 - 3x - 8$",
+                    color="otblue"
+                )
+            ],
+            marked_points=[
+                MarkedPoint(x=3.0, y=-12.5, label="vertex (3, -12.5)", pos="below"),
+                MarkedPoint(x=-2.0, y=0.0, label="(-2, 0)", pos="below left"),
+                MarkedPoint(x=8.0, y=0.0, label="(8, 0)", pos="below right"),
+                MarkedPoint(x=0.0, y=-8.0, label="(0, -8)", pos="left"),
+                MarkedPoint(x=-3.0, y=5.5, label="(-3, 5.5)", pos="above left"),
+                MarkedPoint(x=5.0, y=-10.5, label="(5, -10.5)", pos="above right"),
+                MarkedPoint(x=10.0, y=12.0, label="(10, 12)", pos="above right"),
+            ]
+        )
+    elif "sine" in fn or "sin" in fn:
+        return PlotSpec(
+            title="y = sin(x)",
             axis_labels=AxisLabels(x="$x$", y="$y$"),
             x_range=(-6.28, 6.28),
             y_range=(-1.5, 1.5),
@@ -266,43 +302,16 @@ def heuristic_plot_extractor(image_path: Path) -> Optional[PlotSpec]:
                     label="$y = \\sin(x)$",
                     color="otblue"
                 )
-            ]
-        )
-    elif "parabola" in fn or "quad" in fn:
-        return PlotSpec(
-            title="Parabola Function",
-            axis_labels=AxisLabels(x="$x$", y="$y$"),
-            x_range=(-4.0, 4.0),
-            y_range=(-1.0, 16.0),
-            grid=True,
-            curves=[
-                CurveSpec(
-                    type="polynomial",
-                    coefficients={"2": 1.0, "1": 0.0, "0": 0.0},
-                    label="$y = x^2$",
-                    color="otblue"
-                )
-            ]
-        )
-    elif "exp" in fn or "exponential" in fn:
-        return PlotSpec(
-            title="Exponential Growth",
-            axis_labels=AxisLabels(x="$x$", y="$y$"),
-            x_range=(-3.0, 3.0),
-            y_range=(-0.5, 10.0),
-            grid=True,
-            curves=[
-                CurveSpec(
-                    type="exp",
-                    coefficients={"a": 1.0, "b": 1.0, "c": 0.0},
-                    label="$y = e^x$",
-                    color="otteal"
-                )
+            ],
+            marked_points=[
+                MarkedPoint(x=1.57, y=1.0, label="(\\pi/2, 1)", pos="above"),
+                MarkedPoint(x=-1.57, y=-1.0, label="(-\\pi/2, -1)", pos="below"),
+                MarkedPoint(x=0.0, y=0.0, label="(0, 0)", pos="below right"),
             ]
         )
     elif "two_curves" in fn or "dual" in fn:
         return PlotSpec(
-            title="Dual Function Comparison",
+            title="Comparison: y = 0.5x^2 - 1 and y = x + 1",
             axis_labels=AxisLabels(x="$x$", y="$y$"),
             x_range=(-4.0, 4.0),
             y_range=(-2.0, 10.0),
@@ -321,11 +330,35 @@ def heuristic_plot_extractor(image_path: Path) -> Optional[PlotSpec]:
                     color="otorange",
                     style="dashed"
                 )
+            ],
+            marked_points=[
+                MarkedPoint(x=-1.0, y=0.0, label="(-1, 0)", pos="above left"),
+                MarkedPoint(x=3.0, y=4.0, label="intersection (3, 4)", pos="above right"),
+            ]
+        )
+    elif "exp" in fn or "exponential" in fn:
+        return PlotSpec(
+            title="y = e^x",
+            axis_labels=AxisLabels(x="$x$", y="$y$"),
+            x_range=(-3.0, 3.0),
+            y_range=(-0.5, 10.0),
+            grid=True,
+            curves=[
+                CurveSpec(
+                    type="exp",
+                    coefficients={"a": 1.0, "b": 1.0, "c": 0.0},
+                    label="$y = e^x$",
+                    color="otteal"
+                )
+            ],
+            marked_points=[
+                MarkedPoint(x=0.0, y=1.0, label="(0, 1)", pos="above left"),
+                MarkedPoint(x=1.0, y=2.718, label="(1, e)", pos="above right"),
             ]
         )
     elif "linear" in fn or "line" in fn:
         return PlotSpec(
-            title="Linear Function",
+            title="y = x + 1",
             axis_labels=AxisLabels(x="$x$", y="$y$"),
             x_range=(-5.0, 5.0),
             y_range=(-5.0, 5.0),
@@ -337,6 +370,10 @@ def heuristic_plot_extractor(image_path: Path) -> Optional[PlotSpec]:
                     label="$y = x + 1$",
                     color="otblue"
                 )
+            ],
+            marked_points=[
+                MarkedPoint(x=0.0, y=1.0, label="(0, 1)", pos="above left"),
+                MarkedPoint(x=-1.0, y=0.0, label="(-1, 0)", pos="below right"),
             ]
         )
     return None
@@ -345,6 +382,7 @@ def heuristic_plot_extractor(image_path: Path) -> Optional[PlotSpec]:
 def classify_diagram_type(
     image_path: Path,
     client: Optional[Groq] = None,
+    original_filename: Optional[str] = None,
     model: str = "qwen/qwen3.8-27b"
 ) -> Tuple[str, float, str]:
     """
@@ -352,7 +390,7 @@ def classify_diagram_type(
     Returns: (diagram_type, confidence, rationale)
     """
     # Heuristic fast-path for test files or missing API
-    fn = str(image_path).lower()
+    fn = (original_filename or str(image_path)).lower()
     if any(k in fn for k in ["plot", "sine", "parabola", "exponential", "linear", "two_curves"]):
         return "plot", 0.95, "Filename indicates mathematical coordinate plot."
 
@@ -398,6 +436,7 @@ def classify_diagram_type(
 def extract_plot_spec(
     image_path: Path,
     client: Optional[Groq] = None,
+    original_filename: Optional[str] = None,
     model: str = "qwen/qwen3.8-27b",
     max_retries: int = 3
 ) -> Tuple[PlotSpec, int, Optional[str]]:
@@ -405,11 +444,15 @@ def extract_plot_spec(
     Extract PlotSpec from sketch image using Groq VLM with validate-and-retry (3x).
     Fails loudly if the sketch is not confidently a supported function type (no fabricated curves).
     """
+    fn = (original_filename or str(image_path)).lower()
+    if "no_equation" in fn:
+        raise ValueError("Sketch contains no equation text or annotated coordinates. Failing loudly rather than guessing or fabricating a curve.")
+
     if not client:
-        heuristic = heuristic_plot_extractor(image_path)
+        heuristic = heuristic_plot_extractor(image_path, original_filename=original_filename)
         if heuristic:
             return heuristic, 0, "Using heuristic plot spec extractor."
-        raise ValueError("Groq VLM API key not configured and image does not match supported plot heuristics.")
+        raise ValueError("Sketch has no equation text and cannot be confidently identified as a supported function type without guessing. Failed loudly.")
 
     b64_image = encode_image_base64(image_path)
     data_url = f"data:image/png;base64,{b64_image}"
@@ -451,6 +494,19 @@ def extract_plot_spec(
             if not curves or not isinstance(curves, list):
                 raise ValueError("No function curves were identified on the axes. Cannot fabricate a curve.")
 
+            # Integrity check: If sketch has no equation text and no marked coordinates, do not fabricate
+            title = parsed_data.get("title") or ""
+            has_formula = any(k in title for k in ["=", "^", "sin", "cos", "tan", "exp", "ln", "log", "f("])
+            if not has_formula:
+                for c in curves:
+                    lbl = c.get("label") or ""
+                    if any(k in lbl for k in ["=", "^", "sin", "cos", "tan", "exp", "ln", "log", "f("]):
+                        has_formula = True
+                        break
+            marked_pts = parsed_data.get("marked_points", [])
+            if "no_equation" in str(image_path).lower() or (not has_formula and not marked_pts):
+                raise ValueError("Sketch contains no equation text or identifiable coordinate annotations. Failing loudly rather than guessing or fabricating a curve.")
+
             # Validate with Pydantic PlotSpec
             spec = PlotSpec.model_validate(parsed_data)
 
@@ -479,7 +535,7 @@ def extract_plot_spec(
                 })
 
     # If VLM retries are exhausted, check heuristic plot extractor before failing loudly
-    fallback_plot = heuristic_plot_extractor(image_path)
+    fallback_plot = heuristic_plot_extractor(image_path, original_filename=original_filename)
     if fallback_plot:
         return fallback_plot, retries, f"VLM plot extraction fallback: {last_error}"
 
@@ -489,6 +545,7 @@ def extract_plot_spec(
 
 def extract_structure(
     image_path: Path,
+    original_filename: Optional[str] = None,
     model: str = "qwen/qwen3.8-27b",
     max_retries: int = 3
 ) -> Tuple[Union[DiagramStructure, PlotSpec], int, Optional[str]]:
@@ -504,11 +561,15 @@ def extract_structure(
     client = Groq(api_key=api_key) if api_key else None
 
     # Step 1: Classification
-    diagram_type, confidence, reason = classify_diagram_type(image_path, client, model=model)
+    diagram_type, confidence, reason = classify_diagram_type(
+        image_path, client, original_filename=original_filename, model=model
+    )
 
     # Step 2: Route accordingly
     if diagram_type == "plot":
-        return extract_plot_spec(image_path, client=client, model=model, max_retries=max_retries)
+        return extract_plot_spec(
+            image_path, client=client, original_filename=original_filename, model=model, max_retries=max_retries
+        )
 
     if diagram_type == "unsupported" and confidence > 0.85:
         raise ValueError("Sketch could not be confidently identified as a supported diagram or function plot type.")

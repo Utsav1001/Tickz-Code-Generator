@@ -18,13 +18,19 @@ def escape_latex_label(text: str) -> str:
     if text.startswith("$") and text.endswith("$"):
         return text
 
-    # If it contains math symbols like =, ^, _, \, wrap into math mode or escape
+    # Handle coordinate/annotated point text like "vertex (3, -12.5)" or "vertex = (3, -12.5)"
+    m_annot = re.match(r"^([a-zA-Z\s]+?)\s*(=?\s*\([^\)]+\))$", text)
+    if m_annot:
+        desc = m_annot.group(1).strip()
+        coords = m_annot.group(2).strip()
+        return f"\\text{{{desc}}}~${coords}$"
+
+    # If it contains math operators or exponents like x^2, wrap in math mode cleanly
     if any(ch in text for ch in ["=", "^", "\\", "+", "-", "*", "/"]):
-        # Mathematical expression without enclosing $...$
-        if "_" in text and not re.search(r"\b[a-zA-Z]+_[a-zA-Z0-9]+\b", text):
-            # Raw underscore outside variable name
-            text = text.replace("_", r"\_")
-        # Ensure it can be rendered cleanly
+        # If formula text starts with f(x) or similar
+        m_func = re.match(r"^([a-zA-Z]\([a-zA-Z]\))\s*=\s*(.+)$", text)
+        if m_func:
+            return f"${m_func.group(1)} = {m_func.group(2)}$"
         return f"${text}$"
 
     # Standard text escaping
@@ -312,8 +318,11 @@ def build_pgfplots_from_spec(spec: PlotSpec) -> str:
         "height=7.8cm",
         f"xlabel={{{escape_latex_label(spec.axis_labels.x)}}}",
         f"ylabel={{{escape_latex_label(spec.axis_labels.y)}}}",
+        "ylabel style={at={(ticklabel* cs:1.02)},anchor=west}",
         f"xmin={x_min:g}",
         f"xmax={x_max:g}",
+        "axis on top",
+        "clip=true",
     ]
 
     # Optional y-range
@@ -336,9 +345,10 @@ def build_pgfplots_from_spec(spec: PlotSpec) -> str:
         axis_opts.append("grid=major")
         axis_opts.append("grid style={dashed, gray!30}")
 
-    # Title
+    # Title - placed strictly above the plot area (never overlapping y-axis label)
     if spec.title:
         axis_opts.append(f"title={{{escape_latex_label(spec.title)}}}")
+        axis_opts.append("title style={at={(0.5,1.06)},anchor=south,font=\\bfseries}")
 
     # Legend setup
     has_labels = any(bool(c.label) for c in spec.curves)
@@ -380,6 +390,16 @@ def build_pgfplots_from_spec(spec: PlotSpec) -> str:
         if curve.label:
             escaped_lbl = escape_latex_label(curve.label)
             plot_lines.append(f"    \\addlegendentry{{{escaped_lbl}}}")
+
+    # Build marked points (annotated coordinates, roots, vertices, intercepts)
+    if getattr(spec, "marked_points", None):
+        for pt in spec.marked_points:
+            pt_col = pt.color or "black"
+            plot_lines.append(f"    \\addplot [only marks, mark=*, mark size=2.5pt, color={pt_col}] coordinates {{({pt.x:g}, {pt.y:g})}};")
+            if pt.label:
+                pt_lbl = escape_latex_label(pt.label)
+                pos = pt.pos or "above right"
+                plot_lines.append(f"    \\node[{pos}, font=\\footnotesize] at (axis cs:{pt.x:g}, {pt.y:g}) {{{pt_lbl}}};")
 
     plots_block = "\n".join(plot_lines)
 

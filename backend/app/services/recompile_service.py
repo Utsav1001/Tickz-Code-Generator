@@ -10,7 +10,7 @@ from typing import Dict, Any, Tuple, Optional, List
 
 from ..config import settings
 from ..schemas.structure import DiagramStructure, Node, Edge, ApproxPosition
-from ..schemas.plot import PlotSpec, CurveSpec, AxisLabels
+from ..schemas.plot import PlotSpec, CurveSpec, AxisLabels, MarkedPoint
 from .render_svg import generate_vector_svg_from_structure, generate_vector_svg_from_plot_spec, svg_to_png
 from .compile_tex import create_minimal_valid_pdf
 
@@ -185,10 +185,35 @@ def update_svg_from_recompiled_tex(job_dir: Path, tex: str) -> str:
         elif plot_spec and plot_spec.y_range:
             y_range = plot_spec.y_range
 
+        # Extract marked points from tex
+        marked_pts = []
+        for m_pts in re.finditer(r"\\addplot\s*\[[^\]]*only marks[^\]]*\]\s*coordinates\s*\{\s*\(([0-9\.\-]+)\s*,\s*([0-9\.\-]+)\)\s*\}\s*;", tex):
+            mx, my = float(m_pts.group(1)), float(m_pts.group(2))
+            marked_pts.append(MarkedPoint(x=mx, y=my))
+
+        # Match nodes with coordinates
+        for m_node in re.finditer(r"\\node\s*(?:\[(?P<pos>[^\]]*)\])?\s*at\s*\(axis cs:\s*(?P<x>[0-9\.\-]+)\s*,\s*(?P<y>[0-9\.\-]+)\s*\)\s*\{(?P<label>[^}]*)\}\s*;", tex):
+            nx, ny = float(m_node.group("x")), float(m_node.group("y"))
+            n_pos = m_node.group("pos") or "above right"
+            n_lbl = m_node.group("label").strip()
+            matched = False
+            for p in marked_pts:
+                if abs(p.x - nx) < 1e-4 and abs(p.y - ny) < 1e-4:
+                    p.label = n_lbl
+                    p.pos = n_pos
+                    matched = True
+                    break
+            if not matched:
+                marked_pts.append(MarkedPoint(x=nx, y=ny, label=n_lbl, pos=n_pos))
+
+        if not marked_pts and plot_spec and getattr(plot_spec, "marked_points", None):
+            marked_pts = plot_spec.marked_points
+
         curve_blocks = re.findall(
             r"\\addplot\s*(?:\[([^\]]*)\])?\s*\{([^}]*)\}\s*;\s*(?:\\addlegendentry\s*\{([^}]*)\})?",
             tex
         )
+
         if curve_blocks:
             curves = []
             for idx, (opts, expr, leg) in enumerate(curve_blocks):
@@ -236,7 +261,8 @@ def update_svg_from_recompiled_tex(job_dir: Path, tex: str) -> str:
                 axis_labels=AxisLabels(x=xlbl, y=ylbl),
                 x_range=(x_min, x_max),
                 y_range=y_range,
-                curves=curves
+                curves=curves,
+                marked_points=marked_pts
             )
         elif plot_spec:
             updated_plot = plot_spec
@@ -245,13 +271,15 @@ def update_svg_from_recompiled_tex(job_dir: Path, tex: str) -> str:
             updated_plot.x_range = (x_min, x_max)
             if y_range:
                 updated_plot.y_range = y_range
+            updated_plot.marked_points = marked_pts
         else:
             updated_plot = PlotSpec(
                 title=title,
                 axis_labels=AxisLabels(x=xlbl, y=ylbl),
                 x_range=(x_min, x_max),
                 y_range=y_range,
-                curves=[CurveSpec(type="sin", coefficients={"amplitude": 1, "frequency": 1}, label="y = sin(x)")]
+                curves=[CurveSpec(type="sin", coefficients={"amplitude": 1, "frequency": 1}, label="y = sin(x)")],
+                marked_points=marked_pts
             )
 
         vector_svg = generate_vector_svg_from_plot_spec(updated_plot)
