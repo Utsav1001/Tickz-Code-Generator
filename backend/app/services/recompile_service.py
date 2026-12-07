@@ -13,6 +13,7 @@ from ..schemas.structure import DiagramStructure, Node, Edge, ApproxPosition
 from ..schemas.plot import PlotSpec, CurveSpec, AxisLabels, MarkedPoint
 from .render_svg import generate_vector_svg_from_structure, generate_vector_svg_from_plot_spec, svg_to_png
 from .compile_tex import create_minimal_valid_pdf
+from .math_expr import validate_math_expression
 
 MAX_SOURCE_SIZE = 50 * 1024  # 50 KB
 
@@ -209,66 +210,78 @@ def update_svg_from_recompiled_tex(job_dir: Path, tex: str) -> str:
         if not marked_pts and plot_spec and getattr(plot_spec, "marked_points", None):
             marked_pts = plot_spec.marked_points
 
-        curve_blocks = re.findall(
+        has_grid = ("grid=major" in tex) or ("grid=both" in tex)
+        m_legpos = re.search(r"legend pos=([a-zA-Z\s]+)", tex)
+        leg_pos = m_legpos.group(1).strip().split(",")[0].strip() if m_legpos else (plot_spec.legend_pos if plot_spec else "north east")
+
+        raw_curve_blocks = re.findall(
             r"\\addplot\s*(?:\[([^\]]*)\])?\s*\{([^}]*)\}\s*;\s*(?:\\addlegendentry\s*\{([^}]*)\})?",
             tex
         )
+        curve_blocks = [(o, e, l) for (o, e, l) in raw_curve_blocks if "only marks" not in (o or "").lower()]
 
         if curve_blocks:
             curves = []
             for idx, (opts, expr, leg) in enumerate(curve_blocks):
-                expr_clean = expr.strip().lower()
-                ctype = "polynomial"
-                coeffs = {}
-                if "sin" in expr_clean:
-                    ctype = "sin"
-                    coeffs = {"amplitude": 1.0, "frequency": 1.0}
-                elif "cos" in expr_clean:
-                    ctype = "cos"
-                    coeffs = {"amplitude": 1.0, "frequency": 1.0}
-                elif "tan" in expr_clean:
-                    ctype = "tan"
-                elif "exp" in expr_clean:
-                    ctype = "exp"
-                    coeffs = {"a": 1.0, "b": 1.0}
-                elif "ln" in expr_clean or "log" in expr_clean:
-                    ctype = "log"
-                elif "abs" in expr_clean:
-                    ctype = "abs"
-                elif "x^2" in expr_clean:
-                    ctype = "polynomial"
-                    coeffs = {"2": 1.0, "0": 0.0}
-                elif "x" in expr_clean and "^" not in expr_clean:
-                    ctype = "linear"
-                    coeffs = {"a": 1.0, "b": 0.0}
-
-                if plot_spec and idx < len(plot_spec.curves):
-                    orig_c = plot_spec.curves[idx]
-                    ctype = orig_c.type
-                    coeffs = orig_c.coefficients
-
-                m_dom = re.search(r"domain=([0-9\.\-]+):([0-9\.\-]+)", opts or "")
+                opts_str = opts or ""
+                m_dom = re.search(r"domain=([0-9\.\-]+):([0-9\.\-]+)", opts_str)
                 c_dom = (float(m_dom.group(1)), float(m_dom.group(2))) if m_dom else None
+                m_col = re.search(r"color=([a-zA-Z0-9_]+)", opts_str)
+                c_col = m_col.group(1) if m_col else (plot_spec.curves[idx].color if (plot_spec and idx < len(plot_spec.curves)) else None)
+                c_style = "dashed" if "dashed" in opts_str else "dotted" if "dotted" in opts_str else "solid"
+                c_lbl = leg.strip() if leg else (plot_spec.curves[idx].label if (plot_spec and idx < len(plot_spec.curves)) else None)
 
-                curves.append(CurveSpec(
-                    type=ctype,
-                    coefficients=coeffs,
-                    label=leg.strip() if leg else (plot_spec.curves[idx].label if (plot_spec and idx < len(plot_spec.curves)) else None),
-                    domain=c_dom
-                ))
+                # Unwrap pgfplots deg(...) so radians evaluate identically in SVG
+                expr_for_eval = re.sub(r"\bdeg\(([^)]+)\)", r"(\1)", expr.strip())
+
+                parsed_expr_ok = False
+                try:
+                    norm_expr = validate_math_expression(expr_for_eval)
+                    curves.append(CurveSpec(
+                        type="expression",
+                        expression=norm_expr,
+                        label=c_lbl,
+                        domain=c_dom,
+                        color=c_col,
+                        style=c_style
+                    ))
+                    parsed_expr_ok = True
+                except Exception:
+                    pass
+
+                if not parsed_expr_ok:
+                    if plot_spec and idx < len(plot_spec.curves):
+                        orig_c = plot_spec.curves[idx]
+                        curves.append(CurveSpec(
+                            type=orig_c.type,
+                            coefficients=orig_c.coefficients,
+                            expression=orig_c.expression,
+                            label=c_lbl,
+                            domain=c_dom or orig_c.domain,
+                            color=c_col or orig_c.color,
+                            style=c_style
+                        ))
+                    else:
+                        curves.append(CurveSpec(type="linear", coefficients={"a": 1.0, "b": 0.0}, label=c_lbl, domain=c_dom, color=c_col, style=c_style))
+
             updated_plot = PlotSpec(
                 title=title,
                 axis_labels=AxisLabels(x=xlbl, y=ylbl),
                 x_range=(x_min, x_max),
                 y_range=y_range,
+                grid=has_grid,
                 curves=curves,
-                marked_points=marked_pts
+                marked_points=marked_pts,
+                legend=any(bool(c.label) for c in curves),
+                legend_pos=leg_pos,
             )
         elif plot_spec:
             updated_plot = plot_spec
             updated_plot.title = title
             updated_plot.axis_labels = AxisLabels(x=xlbl, y=ylbl)
             updated_plot.x_range = (x_min, x_max)
+            updated_plot.grid = has_grid
+            updated_plot.legend_pos = leg_pos
             if y_range:
                 updated_plot.y_range = y_range
             updated_plot.marked_points = marked_pts
@@ -278,8 +291,10 @@ def update_svg_from_recompiled_tex(job_dir: Path, tex: str) -> str:
                 axis_labels=AxisLabels(x=xlbl, y=ylbl),
                 x_range=(x_min, x_max),
                 y_range=y_range,
+                grid=has_grid,
                 curves=[CurveSpec(type="sin", coefficients={"amplitude": 1, "frequency": 1}, label="y = sin(x)")],
-                marked_points=marked_pts
+                marked_points=marked_pts,
+                legend_pos=leg_pos,
             )
 
         vector_svg = generate_vector_svg_from_plot_spec(updated_plot)

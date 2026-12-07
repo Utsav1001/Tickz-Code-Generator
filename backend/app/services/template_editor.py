@@ -47,6 +47,189 @@ def get_shape_style(node_type: str) -> str:
         return "process"
 
 
+def format_block_diagram_label(text: str) -> str:
+    """
+    Format block-diagram node labels:
+    - Wrap single letters ($Q$, $K$, $V$, $A$, $Y$) and math symbols ($\\cdot$, $.^\\top$, $\\oplus$) in math mode.
+    - Keep operator words like 'softmax', 'add', 'layer 1' as plain text.
+    """
+    if not text:
+        return ""
+    # Repair JSON-unescaped \t -> tab in \top / \times / \text
+    s = text.strip().replace("\top", r"\top").replace("\times", r"\times").replace("\text", r"\text")
+    if s in ("$cdot$", "cdot"):
+        return r"$\cdot$"
+    if s.startswith("$") and s.endswith("$"):
+        return s
+
+    # Map common mathematical symbols / operator glyphs
+    symbol_map = {
+        "·": r"$\cdot$",
+        ".": r"$\cdot$",
+        "⋅": r"$\cdot$",
+        "*": r"$\cdot$",
+        r"\cdot": r"$\cdot$",
+        ".T": r"$.^\top$",
+        ".^T": r"$.^\top$",
+        r".^\top": r"$.^\top$",
+        ".⊤": r"$.^\top$",
+        "⊤": r"$.^\top$",
+        "⊕": r"$\oplus$",
+        "+": r"$+$",
+    }
+    if s in symbol_map:
+        return symbol_map[s]
+
+    # Single alphabetical letter (e.g. Q, K, V, A, Y, x) -> math mode
+    if len(s) == 1 and s.isalpha():
+        return f"${s}$"
+
+    # Explicit math syntax (e.g. F(x) + x, a(x), x_1, QK^\top)
+    if any(ch in s for ch in ("^", "\\", "→", "↦", "≤", "≥")) or re.match(r"^[a-zA-Z]\([a-zA-Z]\)$", s):
+        return f"${s}$"
+
+    # Plain-text operators (softmax, layer 1, add, etc.) and multi-word prose
+    return escape_latex_text(s)
+
+
+def _snap_dim_cm(val: float, min_cm: float = 0.6, max_cm: float = 4.0) -> float:
+    clamped = max(min_cm, min(max_cm, val))
+    return round(clamped * 10.0) / 10.0
+
+
+def _snap_pos_cm(val: float) -> float:
+    return round(val * 10.0) / 10.0
+
+
+def build_block_diagram_tikz(
+    struct: DiagramStructure,
+    canvas_width_cm: float = 14.0,
+    canvas_height_cm: float = 10.0,
+) -> str:
+    """
+    Generate variable-size TikZ code for block diagrams using normalized bboxes,
+    at (x cm, y cm) placement, per-node minimum width/height clamped to [0.6, 4.0]cm
+    on a 0.1cm grid, and orthogonal |- / -| routing to facing anchors.
+    """
+    if not struct.nodes:
+        return "% Empty block diagram structure"
+
+    size_fallbacks = {
+        "small": (0.075, 0.08),
+        "medium": (0.14, 0.11),
+        "large": (0.22, 0.16),
+    }
+
+    node_coords_cm: Dict[str, tuple[float, float]] = {}
+    tikz_nodes: List[str] = []
+
+    for n in struct.nodes:
+        nid = str(n.id)
+        if n.bbox is not None:
+            bx, by, bw, bh = n.bbox.x, n.bbox.y, n.bbox.w, n.bbox.h
+        else:
+            sc = n.size_class or ("small" if len((n.label or "").strip()) <= 4 else "medium")
+            bw, bh = size_fallbacks.get(sc, (0.14, 0.11))
+            bx = max(0.0, min(1.0, n.approx_position.x / 1000.0 if n.approx_position.x > 1.5 else n.approx_position.x))
+            by = max(0.0, min(1.0, n.approx_position.y / 1000.0 if n.approx_position.y > 1.5 else n.approx_position.y))
+
+        x_cm = _snap_pos_cm(bx * canvas_width_cm)
+        y_cm = _snap_pos_cm((1.0 - by) * canvas_height_cm)
+        w_cm = _snap_dim_cm(bw * canvas_width_cm, 0.6, 4.0)
+        h_cm = _snap_dim_cm(bh * canvas_height_cm, 0.6, 4.0)
+        node_coords_cm[nid] = (x_cm, y_cm)
+
+        style = get_shape_style(n.type)
+        if style == "process":
+            style = "block"
+        label = format_block_diagram_label(n.label)
+        tikz_nodes.append(
+            f"  \\node[{style}, minimum width={w_cm:.1f}cm, minimum height={h_cm:.1f}cm] ({nid}) at ({x_cm:.1f}cm, {y_cm:.1f}cm) {{{label}}};"
+        )
+
+    # Deduplicate opposing edges with matching/empty labels into bidirectional <->
+    pair_map: Dict[tuple[str, str], List[Optional[str]]] = {}
+    for e in struct.edges:
+        pair_map.setdefault((str(e.from_id), str(e.to_id)), []).append((e.label or "").strip() or None)
+
+    tikz_edges: List[str] = []
+    consumed_rev = set()
+    for e in struct.edges:
+        src, tgt = str(e.from_id), str(e.to_id)
+        if src not in node_coords_cm or tgt not in node_coords_cm:
+            continue
+        if (src, tgt) in consumed_rev:
+            continue
+
+        lbl_clean = (e.label or "").strip() or None
+        is_bidir = bool(getattr(e, "bidirectional", False))
+        rev_labels = pair_map.get((tgt, src), [])
+        if not is_bidir and rev_labels and (lbl_clean in rev_labels or (lbl_clean is None and None in rev_labels)):
+            is_bidir = True
+            consumed_rev.add((tgt, src))
+
+        edge_style = "flow, <->" if is_bidir else "flow"
+        sx, sy = node_coords_cm[src]
+        tx, ty = node_coords_cm[tgt]
+        dx, dy = tx - sx, ty - sy
+
+        lbl_node = f" node[midway, above, elabel] {{{format_block_diagram_label(lbl_clean)}}}" if lbl_clean else ""
+
+        # Orthogonal routing chosen from relative node positions using facing anchors
+        if abs(dy) < 0.45 and abs(dx) >= 0.45:
+            sa, ta = ("east", "west") if dx >= 0 else ("west", "east")
+            tikz_edges.append(f"  \\draw[{edge_style}] ({src}.{sa}) -- ({tgt}.{ta}){lbl_node};")
+        elif abs(dx) < 0.45 and abs(dy) >= 0.45:
+            sa, ta = ("north", "south") if dy >= 0 else ("south", "north")
+            lbl_v = f" node[midway, right, elabel] {{{format_block_diagram_label(lbl_clean)}}}" if lbl_clean else ""
+            tikz_edges.append(f"  \\draw[{edge_style}] ({src}.{sa}) -- ({tgt}.{ta}){lbl_v};")
+        elif abs(dx) >= abs(dy):
+            sa = "east" if dx >= 0 else "west"
+            ta = "south" if dy >= 0 else "north"
+            tikz_edges.append(f"  \\draw[{edge_style}] ({src}.{sa}) -| ({tgt}.{ta}){lbl_node};")
+        else:
+            sa = "north" if dy >= 0 else "south"
+            ta = "west" if dx >= 0 else "east"
+            tikz_edges.append(f"  \\draw[{edge_style}] ({src}.{sa}) |- ({tgt}.{ta}){lbl_node};")
+
+    nodes_str = "\n".join(tikz_nodes)
+    edges_str = "\n".join(tikz_edges)
+
+    return f"""\\documentclass[border=8pt]{{standalone}}
+\\usepackage{{tikz}}
+\\usetikzlibrary{{arrows.meta, shapes.geometric, shapes.misc}}
+
+\\definecolor{{otblue}}{{HTML}}{{0072B2}}
+\\definecolor{{otorange}}{{HTML}}{{E69F00}}
+\\definecolor{{otteal}}{{HTML}}{{009E73}}
+\\definecolor{{otpurple}}{{HTML}}{{CC79A7}}
+\\definecolor{{otgray}}{{HTML}}{{5A5A5A}}
+
+\\begin{{document}}
+\\begin{{tikzpicture}}[
+    >={{Stealth[length=2.4mm]}},
+    base/.style={{
+      line width=0.7pt, align=center, font=\\sffamily\\small,
+    }},
+    terminal/.style={{base, shape=rounded rectangle, draw=otteal!70!black, fill=otteal!16}},
+    block/.style={{base, rounded corners=3pt, draw=otblue!70!black, fill=otblue!16}},
+    io/.style={{base, shape=trapezium, trapezium left angle=70, trapezium right angle=110,
+      draw=otblue!70!black, fill=otblue!16, inner sep=4pt}},
+    decision/.style={{base, shape=diamond, aspect=2.2, inner sep=1pt,
+      draw=otorange!80!black, fill=otorange!20}},
+    flow/.style={{draw=otgray!75, line width=0.9pt, ->}},
+    elabel/.style={{font=\\sffamily\\footnotesize, text=otgray}},
+  ]
+
+{nodes_str}
+
+{edges_str}
+
+\\end{{tikzpicture}}
+\\end{{document}}
+"""
+
+
 def build_dynamic_tikz_from_structure(
     struct: DiagramStructure,
     vertical_sep: float = 0.95,
@@ -58,6 +241,9 @@ def build_dynamic_tikz_from_structure(
     """
     if not struct.nodes:
         return "% Empty diagram structure"
+
+    if struct.diagram_type == "block_diagram":
+        return build_block_diagram_tikz(struct)
 
     nodes_by_id = {str(n.id): n for n in struct.nodes}
     adj_out = {str(n.id): [] for n in struct.nodes}
@@ -129,6 +315,9 @@ def build_dynamic_tikz_from_structure(
     for e in struct.edges:
         src = str(e.from_id)
         tgt = str(e.to_id)
+        is_bidir = bool(getattr(e, "bidirectional", False))
+        flow_style = "flow, <->" if is_bidir else "flow"
+        loop_style = "loop, <->" if is_bidir else "loop"
         lbl_str = f" node[midway, above, elabel] {{{escape_latex_text(e.label)}}}" if e.label else ""
         
         if src in spine_index and tgt in spine_index:
@@ -138,19 +327,19 @@ def build_dynamic_tikz_from_structure(
             if t_idx == s_idx + 1:
                 # Direct sequential downward flow
                 f_lbl = f" node[midway, right, elabel] {{{escape_latex_text(e.label)}}}" if e.label else ""
-                tikz_edges.append(f"  \\draw[flow] ({src}) -- ({tgt}){f_lbl};")
+                tikz_edges.append(f"  \\draw[{flow_style}] ({src}) -- ({tgt}){f_lbl};")
             elif t_idx > s_idx + 1:
                 # Forward bypass jumping past intermediate nodes (route around right side)
                 bp_lbl = f" node[pos=0.15, above, elabel] {{{escape_latex_text(e.label)}}}" if e.label else ""
-                tikz_edges.append(f"  \\draw[flow] ({src}.east) -- ++(1.8cm, 0) |- ({tgt}.north){bp_lbl};")
+                tikz_edges.append(f"  \\draw[{flow_style}] ({src}.east) -- ++(1.8cm, 0) |- ({tgt}.north){bp_lbl};")
             else:
                 # Feedback loop / self-loop jumping upward (route around left side)
                 lp_lbl = f" node[pos=0.15, above, elabel] {{{escape_latex_text(e.label)}}}" if e.label else ""
-                tikz_edges.append(f"  \\draw[loop] ({src}.west) -- ++(-1.2cm, 0) |- ({tgt}.west){lp_lbl};")
+                tikz_edges.append(f"  \\draw[{loop_style}] ({src}.west) -- ++(-1.2cm, 0) |- ({tgt}.west){lp_lbl};")
                 
         elif src in spine and tgt in side_nodes:
             # Spine branching to side node
-            tikz_edges.append(f"  \\draw[flow] ({src}.east) -- ({tgt}.west){lbl_str};")
+            tikz_edges.append(f"  \\draw[{flow_style}] ({src}.east) -- ({tgt}.west){lbl_str};")
             
         elif src in side_nodes and tgt in spine_index:
             # Side node reconnecting to spine
@@ -159,14 +348,14 @@ def build_dynamic_tikz_from_structure(
             t_idx = spine_index[tgt]
             if t_idx <= p_idx:
                 # Loop back up to ancestor
-                tikz_edges.append(f"  \\draw[loop] ({src}.north) |- ({tgt}.east){lbl_str};")
+                tikz_edges.append(f"  \\draw[{loop_style}] ({src}.north) |- ({tgt}.east){lbl_str};")
             else:
                 # Merge down into spine
-                tikz_edges.append(f"  \\draw[flow] ({src}.south) |- ({tgt}.east){lbl_str};")
+                tikz_edges.append(f"  \\draw[{flow_style}] ({src}.south) |- ({tgt}.east){lbl_str};")
                 
         else:
             flow_lbl = f" node[midway, right, elabel] {{{escape_latex_text(e.label)}}}" if e.label else ""
-            tikz_edges.append(f"  \\draw[flow] ({src}) -- ({tgt}){flow_lbl};")
+            tikz_edges.append(f"  \\draw[{flow_style}] ({src}) -- ({tgt}){flow_lbl};")
 
     nodes_str = "\n".join(tikz_nodes)
     edges_str = "\n".join(tikz_edges)

@@ -202,9 +202,10 @@ export function App() {
               <LoadingAnimation onCancel={handleReset} />
             )}
 
-            {job && (isDone || isReview || isFailed) && (
-              <BlurFade key="result-view" duration={0.35} blur="4px">
+            {job && job.job_id === activeJobId && (isDone || isReview || isFailed) && (
+              <BlurFade key={`result-view-${job.job_id}`} duration={0.35} blur="4px">
                 <ResultView
+                  key={job.job_id}
                   job={job}
                   onReset={handleReset}
                   onError={(msg) => addToast('Download Issue', msg, 'error')}

@@ -5,11 +5,308 @@ import json
 import re
 import html
 import math
+import textwrap
 from pathlib import Path
 from typing import Optional, Dict, Any, List, Tuple
 
 from ..config import settings
 from ..schemas.structure import DiagramStructure
+from .math_expr import evaluate_math_expression
+
+
+def _cluster_coords_1d(values: List[float], tolerance: float) -> List[float]:
+    """Group nearby 1D coordinates into sorted cluster centers."""
+    if not values:
+        return []
+    sorted_vals = sorted(values)
+    clusters = [[sorted_vals[0]]]
+    for v in sorted_vals[1:]:
+        if v - clusters[-1][-1] <= tolerance:
+            clusters[-1].append(v)
+        else:
+            clusters.append([v])
+    return [sum(c) / len(c) for c in clusters]
+
+
+def _nearest_cluster_idx(val: float, centers: List[float]) -> int:
+    return min(range(len(centers)), key=lambda i: abs(centers[i] - val))
+
+
+def _resolve_bidirectional_edges(edges: List[Any]) -> List[Tuple[str, str, Optional[str], bool]]:
+    """
+    Normalize edges into (from_id, to_id, label, bidirectional) tuples.
+    Preserves explicit bidirectional=True and merges opposing (A->B, B->A) pairs with matching/empty labels.
+    """
+    pair_map: Dict[Tuple[str, str], List[Optional[str]]] = {}
+    for e in edges:
+        src, tgt = str(e.from_id), str(e.to_id)
+        pair_map.setdefault((src, tgt), []).append((e.label or "").strip() or None)
+
+    resolved = []
+    consumed_reverse = set()
+    for e in edges:
+        src, tgt = str(e.from_id), str(e.to_id)
+        lbl = (e.label or "").strip() or None
+        if (src, tgt) in consumed_reverse:
+            continue
+        is_bidir = bool(getattr(e, "bidirectional", False))
+        rev_labels = pair_map.get((tgt, src), [])
+        if not is_bidir and rev_labels and (lbl in rev_labels or lbl is None and None in rev_labels):
+            is_bidir = True
+            consumed_reverse.add((tgt, src))
+        resolved.append((src, tgt, lbl, is_bidir))
+    return resolved
+
+
+def _render_2d_block_diagram_svg(struct: DiagramStructure) -> str:
+    """
+    Render a multi-column 2D block diagram preserving approx_position spatial rows/columns,
+    with wrapped multi-line labels, dynamic box sizes, and orthogonal port-to-port routing.
+    """
+    nodes_by_id = {str(n.id): n for n in struct.nodes}
+    has_all_bboxes = all(getattr(n, "bbox", None) is not None for n in struct.nodes)
+    box_info: Dict[str, Dict[str, Any]] = {}
+
+    def _clean_svg_block_label(raw_lbl: str) -> List[str]:
+        s = raw_lbl.replace("\top", r"\top").replace("\times", r"\times").replace("$", "").strip()
+        if s == "cdot":
+            s = "·"
+        s = s.replace(r"\cdot", "·").replace(r"\top", "ᵀ").replace("^ᵀ", "ᵀ").replace("^T", "ᵀ").replace(r"\oplus", "⊕")
+        s = s.replace(r"\\", "")
+        wrapped = []
+        for para in s.splitlines():
+            wrapped.extend(textwrap.wrap(para.strip(), width=20) or [""])
+        return [html.escape(l) for l in (wrapped or [s])]
+
+    if has_all_bboxes:
+        total_w, total_h = 980, 680
+        pad = 36
+        usable_w = total_w - 2 * pad
+        usable_h = total_h - 2 * pad
+        y_vals = sorted([n.bbox.y for n in struct.nodes])
+        y_rows = _cluster_coords_1d(y_vals, tolerance=0.08)
+        for n in struct.nodes:
+            nid = str(n.id)
+            b = n.bbox
+            cx = pad + b.x * usable_w
+            cy = pad + b.y * usable_h
+            bw = max(34.0, min(280.0, b.w * usable_w))
+            bh = max(34.0, min(280.0, b.h * usable_h))
+            row = _nearest_cluster_idx(b.y, y_rows) if y_rows else 0
+            box_info[nid] = {
+                "node": n,
+                "lines": _clean_svg_block_label((n.label or nid).strip()),
+                "bw": bw,
+                "bh": bh,
+                "cx": cx,
+                "cy": cy,
+                "row": row,
+            }
+
+        # Nudge any overlapping boxes apart cleanly
+        nids = list(box_info.keys())
+        for _ in range(3):
+            for i in range(len(nids)):
+                for j in range(i + 1, len(nids)):
+                    a, b_box = box_info[nids[i]], box_info[nids[j]]
+                    dx = b_box["cx"] - a["cx"]
+                    dy = b_box["cy"] - a["cy"]
+                    ox = (a["bw"] + b_box["bw"]) / 2.0 + 14.0 - abs(dx)
+                    oy = (a["bh"] + b_box["bh"]) / 2.0 + 14.0 - abs(dy)
+                    if ox > 0 and oy > 0:
+                        if oy <= ox:
+                            shift = oy / 2.0
+                            if dy >= 0:
+                                a["cy"] -= shift
+                                b_box["cy"] += shift
+                            else:
+                                a["cy"] += shift
+                                b_box["cy"] -= shift
+                        else:
+                            shift = ox / 2.0
+                            if dx >= 0:
+                                a["cx"] -= shift
+                                b_box["cx"] += shift
+                            else:
+                                a["cx"] += shift
+                                b_box["cx"] -= shift
+                        total_w = max(total_w, int(max(a["cx"] + a["bw"], b_box["cx"] + b_box["bw"]) + pad))
+                        total_h = max(total_h, int(max(a["cy"] + a["bh"], b_box["cy"] + b_box["bh"]) + pad))
+    else:
+        xs = [n.approx_position.x for n in struct.nodes if n.approx_position]
+        ys = [n.approx_position.y for n in struct.nodes if n.approx_position]
+        x_centers = _cluster_coords_1d(xs, tolerance=55.0)
+        y_centers = _cluster_coords_1d(ys, tolerance=50.0)
+
+        col_widths = {i: 130.0 for i in range(len(x_centers))}
+        row_heights = {j: 50.0 for j in range(len(y_centers))}
+
+        for n in struct.nodes:
+            nid = str(n.id)
+            raw_lbl = (n.label or nid).strip()
+            wrapped = []
+            for para in raw_lbl.splitlines():
+                wrapped.extend(textwrap.wrap(para.strip(), width=18) or [""])
+            if not wrapped:
+                wrapped = [nid]
+            max_chars = max(len(line) for line in wrapped)
+            bw = max(126.0, min(210.0, max_chars * 7.6 + 24.0))
+            bh = max(48.0, len(wrapped) * 16.0 + 18.0)
+
+            col = _nearest_cluster_idx(n.approx_position.x, x_centers) if (n.approx_position and x_centers) else 0
+            row = _nearest_cluster_idx(n.approx_position.y, y_centers) if (n.approx_position and y_centers) else 0
+
+            col_widths[col] = max(col_widths.get(col, 130.0), bw)
+            row_heights[row] = max(row_heights.get(row, 50.0), bh)
+            box_info[nid] = {
+                "node": n,
+                "lines": [html.escape(l) for l in wrapped],
+                "bw": bw,
+                "bh": bh,
+                "col": col,
+                "row": row,
+            }
+
+        # Compute column X centers and row Y centers with generous gaps
+        pad_x, pad_y = 40.0, 45.0
+        col_gap, row_gap = 42.0, 68.0
+
+        col_x = {}
+        cur_x = pad_x
+        for c_idx in range(len(x_centers)):
+            w = col_widths[c_idx]
+            col_x[c_idx] = cur_x + w / 2.0
+            cur_x += w + col_gap
+
+        row_y = {}
+        cur_y = pad_y
+        for r_idx in range(len(y_centers)):
+            h = row_heights[r_idx]
+            row_y[r_idx] = cur_y + h / 2.0
+            cur_y += h + row_gap
+
+        total_w = max(760, int(cur_x - col_gap + pad_x))
+        total_h = max(460, int(cur_y - row_gap + pad_y))
+
+        # Assign final box center coordinates & resolve same-cell collisions if any
+        occupied = set()
+        for nid, info in box_info.items():
+            c, r = info["col"], info["row"]
+            while (c, r) in occupied:
+                c += 1
+                if c not in col_x:
+                    col_x[c] = col_x[c - 1] + 170.0
+                    total_w = max(total_w, int(col_x[c] + 130))
+            occupied.add((c, r))
+            info["cx"] = col_x[c]
+            info["cy"] = row_y[r]
+
+    svg_defs = """  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#475569" />
+    </marker>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.06"/>
+    </filter>
+  </defs>"""
+
+    edge_elements = []
+    label_elements = []
+    for src, tgt, edge_lbl, is_bidir in _resolve_bidirectional_edges(struct.edges):
+        if src not in box_info or tgt not in box_info:
+            continue
+        s = box_info[src]
+        t = box_info[tgt]
+        sx, sy, sw, sh = s["cx"], s["cy"], s["bw"], s["bh"]
+        tx, ty, tw, th = t["cx"], t["cy"], t["bw"], t["bh"]
+
+        dx, dy = tx - sx, ty - sy
+        if abs(dy) < 14.0 and abs(dx) >= 14.0:
+            # Horizontal connection on same row
+            if dx >= 0:
+                x1, y1, x2, y2 = sx + sw / 2.0, sy, tx - tw / 2.0, ty
+            else:
+                x1, y1, x2, y2 = sx - sw / 2.0, sy, tx + tw / 2.0, ty
+            path_d = f"M {x1:.1f} {y1:.1f} L {x2:.1f} {y2:.1f}"
+            lx, ly = (x1 + x2) / 2.0, y1 - 8.0
+        elif abs(dx) < 15.0 and abs(dy) >= 14.0:
+            # Vertical connection in same column
+            if dy >= 0:
+                x1, y1, x2, y2 = sx, sy + sh / 2.0, tx, ty - th / 2.0
+            else:
+                x1, y1, x2, y2 = sx, sy - sh / 2.0, tx, ty + th / 2.0
+            path_d = f"M {x1:.1f} {y1:.1f} L {x2:.1f} {y2:.1f}"
+            lx, ly = x1, (y1 + y2) / 2.0
+        elif abs(dx) >= abs(dy):
+            # Horizontal-first orthogonal routing (-|): exit east/west, enter north/south
+            x1 = sx + sw / 2.0 if dx >= 0 else sx - sw / 2.0
+            y1 = sy
+            x2 = tx
+            y2 = ty - th / 2.0 if dy >= 0 else ty + th / 2.0
+            path_d = f"M {x1:.1f} {y1:.1f} L {x2:.1f} {y1:.1f} L {x2:.1f} {y2:.1f}"
+            lx, ly = (x1 + x2) / 2.0, y1 - 8.0
+        else:
+            # Vertical-first orthogonal routing (|-): exit north/south, enter east/west
+            x1 = sx
+            y1 = sy + sh / 2.0 if dy >= 0 else sy - sh / 2.0
+            x2 = tx - tw / 2.0 if dx >= 0 else tx + tw / 2.0
+            y2 = ty
+            path_d = f"M {x1:.1f} {y1:.1f} L {x1:.1f} {y2:.1f} L {x2:.1f} {y2:.1f}"
+            lx, ly = (x1 + x2) / 2.0, y2 - 8.0
+
+        marker_start_attr = ' marker-start="url(#arrow)"' if is_bidir else ''
+        edge_elements.append(
+            f'  <path d="{path_d}" fill="none" stroke="#475569" stroke-width="1.8"{marker_start_attr} marker-end="url(#arrow)" />'
+        )
+        if edge_lbl:
+            lbl = html.escape(edge_lbl)
+            pill_w = max(36, len(lbl) * 6.5 + 10)
+            label_elements.append(
+                f'  <rect x="{lx - pill_w/2:.1f}" y="{ly - 10:.1f}" width="{pill_w:.1f}" height="15" rx="3" fill="#ffffff" fill-opacity="0.92" />'
+            )
+            label_elements.append(
+                f'  <text x="{lx:.1f}" y="{ly + 1:.1f}" text-anchor="middle" font-size="10.5" font-weight="600" fill="#334155">{lbl}</text>'
+            )
+
+    node_elements = []
+    row_colors = [
+        ("#e6f1f8", "#0072B2"),
+        ("#fdf5e6", "#E69F00"),
+        ("#e8f6f2", "#009E73"),
+        ("#f8edf4", "#CC79A7"),
+    ]
+    for nid, info in box_info.items():
+        x, y, bw, bh = info["cx"], info["cy"], info["bw"], info["bh"]
+        lines = info["lines"]
+        fill_col, stroke_col = row_colors[info["row"] % len(row_colors)]
+
+        if len(lines) == 1:
+            text_svg = f'<text x="{x:.1f}" y="{y + 4:.1f}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#0f172a">{lines[0]}</text>'
+        else:
+            start_y = y - (len(lines) - 1) * 7.5 + 4.0
+            tspans = "\n".join(
+                f'    <tspan x="{x:.1f}" dy="{15 if i > 0 else 0}">{line}</tspan>'
+                for i, line in enumerate(lines)
+            )
+            text_svg = f'<text x="{x:.1f}" y="{start_y:.1f}" text-anchor="middle" font-size="11" font-weight="600" fill="#0f172a">\n{tspans}\n  </text>'
+
+        node_elements.append(
+            f'  <rect x="{x - bw/2:.1f}" y="{y - bh/2:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="6" ry="6" fill="{fill_col}" stroke="{stroke_col}" stroke-width="1.8" filter="url(#shadow)"/>\n'
+            f'  {text_svg}'
+        )
+
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {total_w} {total_h}" width="100%" height="100%" style="background:#ffffff; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+{svg_defs}
+
+  <!-- Edge Connections -->
+{chr(10).join(edge_elements)}
+
+  <!-- Graph Nodes -->
+{chr(10).join(node_elements)}
+
+  <!-- Edge Labels -->
+{chr(10).join(label_elements)}
+</svg>"""
 
 
 def generate_vector_svg_from_structure(
@@ -28,6 +325,11 @@ def generate_vector_svg_from_structure(
     """
     if not struct.nodes:
         return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} 200"><text x="20" y="40">Empty diagram</text></svg>'
+
+    # Dispatch multi-column 2D block diagrams to dedicated 2D layout renderer
+    pos_xs = [n.approx_position.x for n in struct.nodes if n.approx_position]
+    if len(_cluster_coords_1d(pos_xs, tolerance=55.0)) >= 3:
+        return _render_2d_block_diagram_svg(struct)
 
     nodes_by_id = {str(n.id): n for n in struct.nodes}
     adj_out = {str(n.id): [] for n in struct.nodes}
@@ -284,10 +586,17 @@ def generate_flowchart_vector_svg(tex_content: str, width: int = 560, height: in
     return svg
 
 
-def evaluate_curve_math(ctype: str, coeffs: Dict[str, float], x: float) -> Optional[float]:
-    """Safely evaluate mathematical curve y = f(x) for all 8 supported function types."""
+def evaluate_curve_math(
+    ctype: str,
+    coeffs: Dict[str, float],
+    x: float,
+    expression: Optional[str] = None,
+) -> Optional[float]:
+    """Safely evaluate mathematical curve y = f(x) for all supported function types."""
     try:
         ctype = ctype.lower()
+        if ctype == "expression" and expression:
+            return evaluate_math_expression(expression, x)
         if ctype == "linear":
             m = coeffs.get("a", coeffs.get("m", coeffs.get("slope", 1.0)))
             b = coeffs.get("b", coeffs.get("c", coeffs.get("intercept", 0.0)))
@@ -426,7 +735,7 @@ def generate_vector_svg_from_plot_spec(spec: Any, width: int = 680, height: int 
             d_max = c.domain[1] if c.domain else x_max
             for i in range(41):
                 xv = d_min + (d_max - d_min) * (i / 40.0)
-                yv = evaluate_curve_math(c.type, c.coefficients or {}, xv)
+                yv = evaluate_curve_math(c.type, c.coefficients or {}, xv, getattr(c, "expression", None))
                 if yv is not None and not math.isnan(yv) and not math.isinf(yv) and abs(yv) < 60:
                     samples.append(yv)
         if samples:
@@ -456,6 +765,8 @@ def generate_vector_svg_from_plot_spec(spec: Any, width: int = 680, height: int 
         "otpurple": "#CC79A7",
         "otvermilion": "#D55E00",
         "otgray": "#5A5A5A",
+        "gray": "#5A5A5A",
+        "grey": "#5A5A5A",
         "blue": "#0072B2",
         "red": "#D55E00",
         "green": "#009E73",
@@ -554,17 +865,19 @@ def generate_vector_svg_from_plot_spec(spec: Any, width: int = 680, height: int 
 
         c_xmin = curve.domain[0] if curve.domain else x_min
         c_xmax = curve.domain[1] if curve.domain else x_max
-        if curve.type.lower() == "log" and c_xmin <= 0:
-            c_xmin = max(0.05, c_xmin)
+        c_expr = getattr(curve, "expression", None)
+        has_log = curve.type.lower() == "log" or (c_expr and ("ln(" in c_expr or "log(" in c_expr))
+        if has_log and c_xmin <= 0:
+            c_xmin = max(0.002, c_xmin)
 
-        steps = 180
+        steps = 240
         paths = []
         current_path = []
         prev_y = None
 
         for s in range(steps + 1):
             xv = c_xmin + (c_xmax - c_xmin) * (s / float(steps))
-            yv = evaluate_curve_math(curve.type, curve.coefficients or {}, xv)
+            yv = evaluate_curve_math(curve.type, curve.coefficients or {}, xv, c_expr)
             if yv is None or math.isnan(yv) or math.isinf(yv):
                 if current_path:
                     paths.append(current_path)
@@ -617,13 +930,14 @@ def generate_vector_svg_from_plot_spec(spec: Any, width: int = 680, height: int 
                         dy = 14
                     marked_elements.append(f'  <text x="{sx + dx:.1f}" y="{sy + dy:.1f}" text-anchor="{anchor}" font-size="11" font-weight="600" fill="#0f172a">{lbl_clean}</text>')
 
-    # Legend box
+    # Legend box (honor legend_pos: north east | north west | south east | south west)
     legend_elements = []
     if spec.legend and legend_items:
         leg_w = max(110, max(len(it[1]) * 8 + 40 for it in legend_items))
         leg_h = len(legend_items) * 22 + 14
-        leg_x = width - margin_right - leg_w - 10
-        leg_y = margin_top + 10
+        leg_pos = (getattr(spec, "legend_pos", None) or "north east").lower()
+        leg_x = (margin_left + 12) if "west" in leg_pos else (width - margin_right - leg_w - 10)
+        leg_y = (height - margin_bottom - leg_h - 10) if "south" in leg_pos else (margin_top + 10)
         legend_elements.append(f'  <rect x="{leg_x}" y="{leg_y}" width="{leg_w}" height="{leg_h}" rx="6" fill="#ffffff" fill-opacity="0.92" stroke="#cbd5e1" stroke-width="1" />')
         for i, (col, lbl, sty) in enumerate(legend_items):
             iy = leg_y + 16 + i * 22

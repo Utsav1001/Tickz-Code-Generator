@@ -1,7 +1,9 @@
+import re
 from typing import Literal, Optional, List, Dict, Tuple, Union, Any
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+from ..services.math_expr import validate_math_expression
 
-CurveType = Literal["linear", "polynomial", "sin", "cos", "tan", "exp", "log", "abs"]
+CurveType = Literal["linear", "polynomial", "sin", "cos", "tan", "exp", "log", "abs", "expression"]
 
 
 class AxisLabels(BaseModel):
@@ -18,10 +20,14 @@ class AxisLabels(BaseModel):
 
 
 class CurveSpec(BaseModel):
-    type: CurveType = Field(..., description="Function curve type: linear|polynomial|sin|cos|tan|exp|log|abs")
+    type: CurveType = Field(..., description="Function curve type: linear|polynomial|sin|cos|tan|exp|log|abs|expression")
     coefficients: Dict[str, float] = Field(
         default_factory=dict,
         description="Parameters for the function curve (e.g. {'a': 1, 'b': 0} for a*x + b, or amplitude/frequency for trig)"
+    )
+    expression: Optional[str] = Field(
+        None,
+        description="Algebraic expression in x when type='expression' (e.g. '-x * ln(x)', 'x * ln(x)', 'sigmoid(x)', 'tanh(x)', 'relu(x)')"
     )
     label: Optional[str] = Field(None, description="Optional legend label (e.g. '$y = \\sin(x)$' or '$f(x) = x^2$')")
     domain: Optional[Tuple[float, float]] = Field(None, description="Optional domain [x_min, x_max] restricting this specific curve")
@@ -48,7 +54,38 @@ class CurveSpec(BaseModel):
             return "log"
         if s in ["absolute", "absolute_value"]:
             return "abs"
+        if s in ["custom", "expr", "formula", "sigmoid", "relu", "leaky_relu", "gelu", "tanh", "sinh", "cosh"]:
+            return "expression"
         return s
+
+    @model_validator(mode="after")
+    def validate_expression_consistency(self):
+        # Auto-upgrade misclassified x*ln(x) / -x*ln(x) curves out of plain 'log'
+        lbl = (self.label or "").strip()
+        if self.type == "log" and lbl and re.search(r"\bx\s*\*?\s*\\?(?:ln|log)\s*\(", lbl, re.IGNORECASE):
+            try:
+                self.expression = validate_math_expression(lbl)
+                self.type = "expression"
+            except Exception:
+                pass
+
+        if self.type == "expression":
+            raw = self.expression
+            if not raw and lbl:
+                # Map named standard activation functions if label is just a name
+                named_map = {
+                    "relu": "relu(x)",
+                    "leaky relu": "leaky_relu(x)",
+                    "leaky_relu": "leaky_relu(x)",
+                    "gelu": "gelu(x)",
+                    "sigmoid": "sigmoid(x)",
+                    "tanh": "tanh(x)",
+                }
+                raw = named_map.get(lbl.lower().strip("$ "), lbl)
+            if not raw:
+                raise ValueError("Curve with type='expression' must specify a valid mathematical 'expression' in x.")
+            self.expression = validate_math_expression(raw)
+        return self
 
     @field_validator("coefficients", mode="before")
     @classmethod
@@ -123,3 +160,18 @@ class PlotSpec(BaseModel):
         if isinstance(v, dict):
             return (float(v.get("min", -10)), float(v.get("max", 10)))
         return None
+
+    @model_validator(mode="after")
+    def ensure_distinct_curve_colors(self):
+        palette = ["otblue", "otorange", "otteal", "otpurple", "otvermilion", "otgray"]
+        used = set()
+        for idx, curve in enumerate(self.curves):
+            col = (curve.color or "").strip().lower()
+            is_generic = col in {"", "black", "gray", "grey"}
+            if is_generic or col in used:
+                next_col = next((p for p in palette if p not in used), palette[idx % len(palette)])
+                curve.color = next_col
+                used.add(next_col)
+            else:
+                used.add(col)
+        return self

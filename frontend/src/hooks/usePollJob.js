@@ -16,10 +16,15 @@ export function usePollJob(jobId, enabled = true, pollIntervalMs = 2000) {
   useEffect(() => {
     if (!jobId || !enabled) {
       if (intervalRef.current) clearInterval(intervalRef.current);
+      setJob(null);
+      setError(null);
+      setLoading(false);
       return;
     }
 
     let isMounted = true;
+    setJob(null);
+    setError(null);
     setLoading(true);
 
     const fetchJobStatus = async () => {
@@ -64,12 +69,14 @@ export function usePollJob(jobId, enabled = true, pollIntervalMs = 2000) {
     };
   }, [jobId, enabled, pollIntervalMs]);
 
+  const currentJob = job && job.job_id === jobId ? job : null;
+
   return {
-    job,
+    job: currentJob,
     loading,
     error,
-    isDone: job?.status === 'done',
-    isReview: job?.status === 'needs_manual_review',
+    isDone: currentJob?.status === 'done',
+    isReview: currentJob?.status === 'needs_manual_review',
     refetch: () => {
       if (jobId) {
         fetch(`/jobs/${jobId}`)

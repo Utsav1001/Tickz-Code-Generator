@@ -166,6 +166,17 @@ def normalize_background(gray_image: np.ndarray) -> np.ndarray:
     return normalized
 
 
+def is_clean_digital_diagram(gray_image: np.ndarray) -> bool:
+    """
+    Detect whether an image is already a clean white-background digital diagram
+    or crisp scan (vs. a camera photo with uneven lighting / ruled paper).
+    """
+    white_ratio = float(np.mean(gray_image >= 240))
+    bg_pixels = gray_image[gray_image >= 200]
+    bg_std = float(np.std(bg_pixels)) if bg_pixels.size > 0 else 99.0
+    return white_ratio >= 0.65 and bg_std <= 9.0
+
+
 def clean_image(
     image_input: Union[str, Path, bytes, np.ndarray],
     enable_deruling: bool = True
@@ -174,10 +185,9 @@ def clean_image(
     Full preprocessing pipeline:
     1. Load image & convert to grayscale
     2. Deskew via Hough Line Transform rotation correction
-    3. Deruling (notebook line removal & inpainting) if enabled
-    4. Denoise with edge-preserving bilateral filtering
-    5. CLAHE contrast normalization
-    6. Background illumination flattening
+    3. For clean digital/white-background diagrams, preserve sharp text & thin lines
+       (skipping destructive blur, morphological division, and line-erasing deruling).
+    4. For camera photos / ruled paper, run deruling + bilateral denoise + CLAHE + background normalization.
     
     Returns:
         np.ndarray: Cleaned, deskewed, high-contrast grayscale image.
@@ -194,7 +204,11 @@ def clean_image(
     # 2. Deskew using Hough Line Transform
     skew_angle = estimate_skew_angle(gray)
     deskewed = deskew_image(gray, skew_angle)
-    
+
+    # Fast-path for already-clean digital diagrams and crisp white-background scans
+    if is_clean_digital_diagram(deskewed):
+        return deskewed
+        
     # 3. Deruling line removal
     if enable_deruling:
         deruled = remove_ruling(deskewed, enabled=True)

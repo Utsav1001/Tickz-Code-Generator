@@ -2,6 +2,7 @@ import re
 import math
 from typing import Dict, Any, Optional, Tuple, List
 from ..schemas.plot import PlotSpec, CurveSpec
+from .math_expr import expression_to_pgfplots
 
 # Accessible Okabe-Ito Color Palette
 OKABE_ITO_COLORS = ["otblue", "otorange", "otteal", "otpurple", "otvermilion", "otgray"]
@@ -271,7 +272,7 @@ def format_abs_expr(coeffs: Dict[str, float]) -> str:
     return expr
 
 
-def curve_to_pgfplots_expr(curve: CurveSpec) -> Tuple[str, Tuple[float, float]]:
+def curve_to_pgfplots_expr(curve: CurveSpec, x_bounds: Optional[Tuple[float, float]] = None) -> Tuple[str, Optional[Tuple[float, float]]]:
     """
     Generate the pgfplots math expression and effective domain for a curve.
     """
@@ -279,6 +280,7 @@ def curve_to_pgfplots_expr(curve: CurveSpec) -> Tuple[str, Tuple[float, float]]:
     coeffs = curve.coefficients or {}
 
     default_domain = curve.domain
+    x_min_b, x_max_b = x_bounds if x_bounds else (-10.0, 10.0)
 
     if ctype == "linear":
         expr = format_linear_expr(coeffs)
@@ -290,12 +292,28 @@ def curve_to_pgfplots_expr(curve: CurveSpec) -> Tuple[str, Tuple[float, float]]:
         expr = format_exp_expr(coeffs)
     elif ctype == "log":
         expr = format_log_expr(coeffs)
-        # Ensure log domain doesn't evaluate at <= 0
-        if not default_domain or default_domain[0] <= 0:
-            upper = default_domain[1] if default_domain else 10.0
-            default_domain = (0.05, max(5.0, upper))
+        # Ensure log domain doesn't evaluate at <= 0 while respecting actual upper bound
+        upper = default_domain[1] if default_domain else x_max_b
+        lower = default_domain[0] if default_domain else x_min_b
+        if lower <= 0:
+            lower = 0.005
+        if upper <= lower:
+            upper = max(lower + 1.0, x_max_b)
+        default_domain = (lower, upper)
     elif ctype == "abs":
         expr = format_abs_expr(coeffs)
+    elif ctype == "expression" and curve.expression:
+        expr = expression_to_pgfplots(curve.expression)
+        if ("ln(" in expr or "log(" in expr or "sqrt(" in expr):
+            upper = default_domain[1] if default_domain else x_max_b
+            lower = default_domain[0] if default_domain else x_min_b
+            if lower <= 0 and ("ln(" in expr or "log(" in expr):
+                lower = 0.005
+            elif lower < 0 and "sqrt(" in expr:
+                lower = 0.0
+            if upper <= lower:
+                upper = max(lower + 1.0, x_max_b)
+            default_domain = (lower, upper)
     else:
         expr = "x"
 
@@ -371,7 +389,7 @@ def build_pgfplots_from_spec(spec: PlotSpec) -> str:
     for idx, curve in enumerate(spec.curves):
         color = curve.color or OKABE_ITO_COLORS[idx % len(OKABE_ITO_COLORS)]
         style = curve.style or "solid"
-        expr, eff_domain = curve_to_pgfplots_expr(curve)
+        expr, eff_domain = curve_to_pgfplots_expr(curve, x_bounds=(x_min, x_max))
 
         dom_min = eff_domain[0] if eff_domain else x_min
         dom_max = eff_domain[1] if eff_domain else x_max
