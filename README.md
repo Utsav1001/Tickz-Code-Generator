@@ -65,6 +65,7 @@ Example inputs available in the repository:
 **Web App**
 - React 19 + Vite workspace with dark primary theme, light theme toggle, and `Guide` / `Contact` modals.
 - 7-stage live job status polling, zoom/pan Vector SVG preview, Monaco TikZ editor (`Ctrl+Enter` recompile), and `.tex` / `.pdf` / `.svg` / `.png` downloads.
+- Interactive **Visual Diagram Editor (Beta)** (`@xyflow/react`) at `/editor/:jobId` and scratch mode (`Open Visual Editor`) with SVG shape symbol palette, `0.1 cm` grid snap, arrow direction/style/anchor editing, undo/redo, auto-layout, live LaTeX compile preview, and a **Plot Spec Editor (Beta)** for `pgfplots` expressions and marked points.
 
 ---
 
@@ -218,6 +219,10 @@ Core endpoints (full reference in [`docs/API.md`](docs/API.md)):
 | `GET` / `POST` | `/jobs/{job_id}/generate` | Generate standalone `generated.tex` and SVG |
 | `GET` / `POST` | `/jobs/{job_id}/compile` | Compile PDF with up to 3 repair attempts |
 | `POST` | `/jobs/{job_id}/recompile` | Sandboxed compile of user-edited TikZ source |
+| `POST` | `/jobs/scratch` | Create a starter scratchpad job for direct visual editing |
+| `PUT` | `/jobs/{job_id}/diagram` | Validate and save edited diagram/plot JSON (versioned) |
+| `POST` | `/jobs/{job_id}/tikz` | Generate faithful TikZ from saved JSON (`?compile=true` compiles) |
+| `POST` | `/jobs/{job_id}/autolayout` | Re-run tidy layered layout on the saved diagram JSON |
 | `GET` | `/jobs/{job_id}/download/{file_type}` | Download `tex`, `pdf`, `svg`, `png`, or `cleaned` |
 
 ---

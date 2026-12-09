@@ -23,11 +23,12 @@ import {
   LineChart,
   GitFork,
   ZoomIn,
-  ZoomOut
+  ZoomOut,
+  Pencil
 } from 'lucide-react';
 
 // Helper to convert SVG content or URL to a high-resolution PNG using HTML5 Canvas
-function downloadSvgAsPng(svgContent, svgUrl, filename) {
+export function downloadSvgAsPng(svgContent, svgUrl, filename) {
   return new Promise((resolve, reject) => {
     const processMarkup = (markup) => {
       let cleaned = markup;
@@ -134,7 +135,7 @@ export function ResultEmptyState({ onReset }) {
 export function ResultSkeletonState({ job, onReset }) {
   return (
     <BlurFade duration={0.3} blur="4px">
-      <div className="result-container flex flex-col gap-5 max-w-6xl mx-auto">
+      <div className="result-container flex flex-col gap-5 w-full max-w-[1560px] mx-auto">
         <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/60 shadow-sm flex items-center justify-between animate-pulse">
           <div className="space-y-2">
             <div className="h-4 w-48 bg-slate-200 dark:bg-slate-800 rounded"></div>
@@ -301,7 +302,7 @@ export function VlmErrorState({ job, onReset }) {
 /**
  * Main Result View Component with Monaco LaTeX Editor & Interactive Sandbox Recompile
  */
-export function ResultView({ job, onReset, onError }) {
+export function ResultView({ job, onReset, onEdit, onError }) {
   if (!job) {
     return <ResultEmptyState onReset={onReset} />;
   }
@@ -348,6 +349,12 @@ export function ResultView({ job, onReset, onError }) {
   const [svgPan, setSvgPan] = useState({ x: 0, y: 0 });
   const [isPanningSvg, setIsPanningSvg] = useState(false);
   const panStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
+  const [editorFontSize, setEditorFontSize] = useState(12.5);
+  const [editorWordWrap, setEditorWordWrap] = useState(false);
+  const [outerSplitPct, setOuterSplitPct] = useState(40);
+  const [innerSplitPct, setInnerSplitPct] = useState(55);
+  const outerGridRef = useRef(null);
+  const innerSplitRef = useRef(null);
 
   // Monaco Editor References
   const editorRef = useRef(null);
@@ -427,6 +434,29 @@ export function ResultView({ job, onReset, onError }) {
     ]);
 
     editor.revealLineInCenter(validLine);
+  }, []);
+
+  // Register LaTeX / TikZ syntax highlighting before Monaco mounts
+  const handleEditorWillMount = useCallback((monaco) => {
+    if (!monaco.languages.getLanguages().some((l) => l.id === 'latex')) {
+      monaco.languages.register({ id: 'latex' });
+      monaco.languages.setMonarchTokensProvider('latex', {
+        tokenizer: {
+          root: [
+            [/%.*$/, 'comment'],
+            [/\\(begin|end|documentclass|usepackage|usetikzlibrary|definecolor|tikzstyle)\b/, 'keyword'],
+            [/\\(node|draw|path|fill|coordinate|addplot|legend|axis)\b/, 'type.identifier'],
+            [/\\[a-zA-Z@]+\*?/, 'keyword.other'],
+            [/\$[^$]*\$/, 'string'],
+            [/[{}]/, 'delimiter.curly'],
+            [/[\[\]]/, 'delimiter.square'],
+            [/[()]/, 'delimiter.parenthesis'],
+            [/\b\d+(\.\d+)?(cm|pt|mm|em|ex)?\b/, 'number'],
+            [/(--|\|-\|?|-\||<->|->|<-|=)/, 'operator'],
+          ],
+        },
+      });
+    }
   }, []);
 
   // Clear decorations and markers
@@ -636,36 +666,13 @@ export function ResultView({ job, onReset, onError }) {
 
   return (
     <BlurFade duration={0.35} blur="6px">
-      <div className="result-container flex flex-col gap-5 max-w-6xl mx-auto">
+      <div className="result-container flex flex-col gap-5 w-full max-w-[1560px] mx-auto">
         {/* Header Bar */}
         <header className="result-header">
           <div className="header-info">
             <div className="title-row flex items-center gap-2 flex-wrap">
-              <h2 className="file-title">{job.filename || 'Hand-Drawn Sketch'}</h2>
+              <h2 className="file-title">{job.filename || 'Diagram'}</h2>
 
-              {/* Diagram Type Badge */}
-              {(job.diagram_type === 'plot' || job.metadata?.diagram_type === 'plot' || job.plot_spec) ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-violet-50 text-violet-700 border border-violet-200 dark:bg-violet-950/60 dark:text-violet-300 dark:border-violet-800">
-                  <LineChart className="w-3.5 h-3.5 text-violet-500" />
-                  Function Plot
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800">
-                  <GitFork className="w-3.5 h-3.5 text-blue-500" />
-                  Flowchart
-                </span>
-              )}
-              
-              {/* Status Badge */}
-              <span className={`status-badge ${isSuccess ? 'done' : isReview ? 'needs_manual_review' : 'processing'}`}>
-                {isSuccess
-                  ? '✓ Compiled Standalone'
-                  : isReview
-                  ? '⚠️ Needs Manual Review'
-                  : 'Processing'}
-              </span>
-
-              {/* Edited Badge (only shown when code has been modified) */}
               {isEdited && (
                 <span className="badge-edited" title="Code differs from initial generated.tex">
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
@@ -673,28 +680,25 @@ export function ResultView({ job, onReset, onError }) {
                 </span>
               )}
             </div>
-
-            <p className="subtitle flex items-center flex-wrap gap-x-2 gap-y-1 mt-0.5">
-              <span>
-                Engine: <strong className="text-slate-800 dark:text-slate-200">{(job.diagram_type === 'plot' || job.plot_spec) ? 'pgfplots' : job.matched_template}</strong>
-              </span>
-              <span>&bull;</span>
-              <span>
-                Job ID: <code className="font-mono text-slate-500">{(job.job_id || '').slice(0, 8)}</code>
-              </span>
-              {job.plot_spec?.curves?.length > 0 && (
-                <>
-                  <span>&bull;</span>
-                  <span>
-                    Curves: <strong className="text-slate-800 dark:text-slate-200">{job.plot_spec.curves.length}</strong> ({job.plot_spec.curves.map(c => c.type).join(', ')})
-                  </span>
-                </>
-              )}
-            </p>
           </div>
 
           {/* Action Download / Export Buttons */}
           <div className="header-actions flex flex-wrap items-center gap-2">
+            {onEdit && (
+              <button
+                type="button"
+                className="btn btn-primary active:scale-95"
+                onClick={onEdit}
+                title="Open visual diagram editor"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span>Edit</span>
+                <span className="ml-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide bg-white/20 text-white">
+                  Beta
+                </span>
+              </button>
+            )}
+
             <button
               className="btn btn-secondary active:scale-95"
               onClick={handleCopyCode}
@@ -782,10 +786,16 @@ export function ResultView({ job, onReset, onError }) {
           </div>
         )}
 
-        {/* Main Work Area: Left (Sketch) and Right (Output / Monaco Editor) */}
-        <div className="comparison-grid">
+        {/* Main Work Area: Resizable Left (Sketch) & Right (Output / Monaco Editor) */}
+        <div
+          ref={outerGridRef}
+          className="flex flex-col lg:flex-row items-stretch gap-3 lg:gap-0 w-full"
+        >
           {/* Left: Original / Cleaned Sketch Card */}
-          <div className="card sketch-card flex flex-col">
+          <div
+            className="card sketch-card flex flex-col w-full lg:w-[var(--left-pane)] lg:flex-shrink-0 min-w-0"
+            style={{ '--left-pane': `${outerSplitPct}%` }}
+          >
             <div className="card-header">
               <div className="card-title-group">
                 <Camera className="w-4 h-4 text-sky-500" />
@@ -832,8 +842,34 @@ export function ResultView({ job, onReset, onError }) {
             </div>
           </div>
 
+          {/* Draggable Outer Split Divider (Sketch <-> Output) */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            title="Drag left or right to resize panels"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              const container = outerGridRef.current;
+              if (!container) return;
+              const rect = container.getBoundingClientRect();
+              const onMove = (ev) => {
+                const pct = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+                setOuterSplitPct(Math.min(72, Math.max(22, Math.round(pct))));
+              };
+              const onUp = () => {
+                window.removeEventListener('mousemove', onMove);
+                window.removeEventListener('mouseup', onUp);
+              };
+              window.addEventListener('mousemove', onMove);
+              window.addEventListener('mouseup', onUp);
+            }}
+            className="hidden lg:flex w-3 flex-shrink-0 cursor-col-resize items-center justify-center group select-none"
+          >
+            <div className="w-1 h-12 rounded-full bg-zinc-300 dark:bg-zinc-700 group-hover:bg-indigo-500 transition-colors" />
+          </div>
+
           {/* Right: Output / Editor Card */}
-          <div className="card output-card flex flex-col">
+          <div className="card output-card flex flex-col flex-1 min-w-0">
             {/* View Mode Switcher Header */}
             <div className="card-header">
               <div className="card-title-group flex items-center gap-2">
@@ -969,9 +1005,15 @@ export function ResultView({ job, onReset, onError }) {
 
               {/* Tab 2: TikZ Editor or Split View */}
               {(activeTab === 'tex' || activeTab === 'split') && (
-                <div className={`flex flex-1 ${activeTab === 'split' ? 'flex-col xl:flex-row' : 'flex-col'} gap-3 p-2.5 overflow-hidden`}>
+                <div
+                  ref={innerSplitRef}
+                  className={`flex flex-1 ${activeTab === 'split' ? 'flex-col xl:flex-row gap-2 xl:gap-0' : 'flex-col'} p-2.5 overflow-hidden`}
+                >
                   {/* Monaco Editor Shell */}
-                  <div className={`monaco-editor-shell ${activeTab === 'split' ? 'xl:w-1/2 flex-1' : 'w-full'}`}>
+                  <div
+                    className={`monaco-editor-shell ${activeTab === 'split' ? 'w-full xl:w-[var(--inner-left)] xl:flex-shrink-0 min-w-0' : 'w-full'}`}
+                    style={activeTab === 'split' ? { '--inner-left': `${innerSplitPct}%` } : undefined}
+                  >
                     {/* Editor Action Toolbar */}
                     <div className="monaco-toolbar">
                       <div className="flex items-center gap-2">
@@ -990,17 +1032,52 @@ export function ResultView({ job, onReset, onError }) {
                         )}
                       </div>
 
-                      {/* Toolbar Buttons: Reset & Run */}
-                      <div className="flex items-center gap-2">
+                      {/* Toolbar Buttons: Font Size, Wrap, Reset & Run */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="inline-flex items-center rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-[10.5px] font-mono">
+                          <button
+                            type="button"
+                            onClick={() => setEditorFontSize((s) => Math.max(10, s - 1))}
+                            className="px-1.5 py-0.5 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
+                            title="Decrease editor font size"
+                          >
+                            A-
+                          </button>
+                          <span className="px-1.5 text-slate-500 dark:text-slate-400 border-x border-slate-200 dark:border-slate-700">
+                            {editorFontSize}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setEditorFontSize((s) => Math.min(18, s + 1))}
+                            className="px-1.5 py-0.5 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
+                            title="Increase editor font size"
+                          >
+                            A+
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setEditorWordWrap((w) => !w)}
+                          className={`px-2 py-1 rounded text-[10.5px] font-mono border transition-colors ${
+                            editorWordWrap
+                              ? 'bg-indigo-600 text-white border-indigo-600'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700'
+                          }`}
+                          title="Toggle line wrapping"
+                        >
+                          Wrap
+                        </button>
+
                         <button
                           type="button"
                           onClick={handleResetToGenerated}
                           disabled={!isEdited || isRecompiling}
-                          className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-medium border border-slate-200 dark:border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-all inline-flex items-center gap-1.5"
+                          className="px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-[11px] font-medium border border-slate-200 dark:border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed transition-all inline-flex items-center gap-1"
                           title="Restore original generated.tex from pipeline"
                         >
                           <RotateCcw className="w-3 h-3 text-slate-400" />
-                          <span>Reset to generated</span>
+                          <span>Reset</span>
                         </button>
 
                         <button
@@ -1040,15 +1117,18 @@ export function ResultView({ job, onReset, onError }) {
                             clearDecorations();
                           }
                         }}
+                        beforeMount={handleEditorWillMount}
                         onMount={handleEditorDidMount}
                         options={{
                           minimap: { enabled: false },
                           lineNumbers: 'on',
-                          fontSize: 12.5,
-                          fontFamily: "'JetBrains Mono', 'Fira Code', Menlo, Monaco, Consolas, monospace",
+                          fontSize: editorFontSize,
+                          lineHeight: Math.round(editorFontSize * 1.55),
+                          fontFamily: "'Cascadia Code', 'Fira Code', Consolas, 'Courier New', monospace",
+                          fontLigatures: true,
                           automaticLayout: true,
                           tabSize: 2,
-                          wordWrap: 'on',
+                          wordWrap: editorWordWrap ? 'on' : 'off',
                           scrollBeyondLastLine: false,
                           glyphMargin: true,
                           folding: true,
@@ -1112,9 +1192,37 @@ export function ResultView({ job, onReset, onError }) {
                     )}
                   </div>
 
+                  {/* Draggable Inner Split Divider (TikZ Code <-> Live Preview) */}
+                  {activeTab === 'split' && (
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      title="Drag left or right to resize editor and preview"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        const container = innerSplitRef.current;
+                        if (!container) return;
+                        const rect = container.getBoundingClientRect();
+                        const onMove = (ev) => {
+                          const pct = ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+                          setInnerSplitPct(Math.min(75, Math.max(30, Math.round(pct))));
+                        };
+                        const onUp = () => {
+                          window.removeEventListener('mousemove', onMove);
+                          window.removeEventListener('mouseup', onUp);
+                        };
+                        window.addEventListener('mousemove', onMove);
+                        window.addEventListener('mouseup', onUp);
+                      }}
+                      className="hidden xl:flex w-2.5 flex-shrink-0 cursor-col-resize items-center justify-center group select-none"
+                    >
+                      <div className="w-0.5 h-10 rounded-full bg-zinc-300 dark:bg-zinc-700 group-hover:bg-indigo-500 transition-colors" />
+                    </div>
+                  )}
+
                   {/* Split View Live Render Preview (Keeps last successful render visible) */}
                   {activeTab === 'split' && (
-                    <div className="xl:w-1/2 flex-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 flex flex-col overflow-hidden min-h-[380px]">
+                    <div className="flex-1 min-w-0 rounded-lg border border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 flex flex-col overflow-hidden min-h-[380px]">
                       <div className="px-3 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 flex items-center justify-between">
                         <span className="text-[11px] font-mono font-semibold text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
                           <Layers className="w-3.5 h-3.5 text-indigo-500" />

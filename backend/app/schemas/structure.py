@@ -16,9 +16,9 @@ class BBox(BaseModel):
 
 class Node(BaseModel):
     id: str = Field(..., description="Unique node identifier, e.g., 'start', 'proc1', 'check1', 'end'")
-    type: Literal["start", "end", "process", "decision", "io", "circle"] = Field(
+    type: Literal["start", "end", "terminal", "process", "decision", "io", "circle", "block", "operator", "text"] = Field(
         ...,
-        description="Node shape type: 'start' (pill/oval), 'end' (pill/oval), 'process' (rectangle), 'decision' (diamond), 'io' (parallelogram/trapezium), 'circle' (circle)"
+        description="Node shape type: 'start', 'end', 'terminal', 'process', 'decision', 'io', 'circle', 'block', 'operator', 'text'"
     )
     label: str = Field(..., description="Text content or label inside the node")
     approx_position: Union[ApproxPosition, Tuple[float, float], List[float]] = Field(
@@ -95,3 +95,35 @@ class DiagramStructure(BaseModel):
     diagram_type: Literal["flowchart", "block_diagram"] = "flowchart"
     nodes: List[Node] = Field(default_factory=list, description="List of flowchart/diagram nodes")
     edges: List[Edge] = Field(default_factory=list, description="List of directed flow edges")
+
+
+def validate_diagram_for_save(struct: DiagramStructure) -> None:
+    """
+    Strict validation for visual-editor saves:
+    - Unique non-empty node IDs
+    - Every edge references real node IDs
+    - Coordinates and sizes within valid bounds
+    """
+    seen_ids: set[str] = set()
+    for n in struct.nodes:
+        nid = (n.id or "").strip()
+        if not nid:
+            raise ValueError("Node id must be non-empty.")
+        if nid in seen_ids:
+            raise ValueError(f"Duplicate node id: '{nid}'.")
+        seen_ids.add(nid)
+        if n.approx_position is not None:
+            px, py = float(n.approx_position.x), float(n.approx_position.y)
+            if not (0.0 <= px <= 2000.0 and 0.0 <= py <= 2000.0):
+                raise ValueError(f"Node '{nid}' approx_position ({px}, {py}) out of bounds [0, 2000].")
+        if n.bbox is not None:
+            if not (0.0 <= n.bbox.x <= 1.0 and 0.0 <= n.bbox.y <= 1.0):
+                raise ValueError(f"Node '{nid}' bbox center out of bounds [0, 1].")
+            if not (0.01 <= n.bbox.w <= 1.0 and 0.01 <= n.bbox.h <= 1.0):
+                raise ValueError(f"Node '{nid}' bbox size out of bounds [0.01, 1].")
+
+    for idx, e in enumerate(struct.edges):
+        if e.from_id not in seen_ids:
+            raise ValueError(f"Edge {idx} references unknown from_id '{e.from_id}'.")
+        if e.to_id not in seen_ids:
+            raise ValueError(f"Edge {idx} references unknown to_id '{e.to_id}'.")

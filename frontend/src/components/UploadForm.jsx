@@ -10,6 +10,7 @@ import {
   Layers,
   ScanLine,
   Code2,
+  Pencil,
 } from 'lucide-react';
 
 export function UploadForm({
@@ -18,6 +19,7 @@ export function UploadForm({
   uploadError,
   derulingMode,
   setDerulingMode,
+  onOpenEditor,
 }) {
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef(null);
@@ -132,6 +134,28 @@ export function UploadForm({
                 </div>
               </div>
             </div>
+
+            {onOpenEditor && (
+              <div
+                className="mt-4 pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 cursor-default"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  No sketch handy? Build a flowchart or block diagram directly on the canvas.
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenEditor}
+                  className="shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-medium shadow-sm shadow-indigo-500/25 transition-all cursor-pointer active:scale-[0.98]"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-white" />
+                  <span>Open Visual Editor</span>
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wide bg-white/20 text-white">
+                    Beta
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </BlurFade>

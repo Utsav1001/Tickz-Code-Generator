@@ -45,6 +45,12 @@ def get_shape_style(node_type: str) -> str:
         return "decision"
     elif ntype in ["io", "input", "output", "parallelogram", "data"]:
         return "io"
+    elif ntype == "block":
+        return "block"
+    elif ntype == "operator":
+        return "operator"
+    elif ntype == "text":
+        return "text"
     else:
         return "process"
 
@@ -298,13 +304,22 @@ def build_multi_column_flowchart_tikz(
         lbl_clean = (e.label or "").strip()
         lbl_node = f" node[midway, fill=white, inner sep=1.5pt, elabel] {{{escape_latex_text(lbl_clean)}}}" if lbl_clean else ""
 
-        if dy < -0.3:
-            # Downward flow
+        if dy < -0.3 and abs(dx) <= 0.35:
+            # Straight downward flow
             tikz_edges.append(f"  \\draw[{flow_style}] ({src}.south) -- ({tgt}.north){lbl_node};")
-        elif dy > 0.3:
-            # Upward feedback loop (route around outside)
-            bend = "bend right=35" if dx <= 0 else "bend left=35"
-            tikz_edges.append(f"  \\draw[loop, {bend}] ({src}.east) to{lbl_node} ({tgt}.east);")
+        elif dy < -0.3:
+            # Orthogonal branching / merging
+            if (nodes_by_id[src].type or "").lower() == "decision":
+                sa = "east" if dx >= 0 else "west"
+                tikz_edges.append(f"  \\draw[{flow_style}] ({src}.{sa}) -| ({tgt}.north){lbl_node};")
+            else:
+                ta = "west" if dx >= 0 else "east"
+                tikz_edges.append(f"  \\draw[{flow_style}] ({src}.south) |- ({tgt}.{ta}){lbl_node};")
+        elif dy > 0.3 or src == tgt:
+            # Orthogonal upward feedback / self-loop
+            side = "west" if sx <= canvas_width_cm / 2.0 else "east"
+            step = "-1.2cm" if side == "west" else "1.2cm"
+            tikz_edges.append(f"  \\draw[loop] ({src}.{side}) -- ++({step}, 0) |- ({tgt}.{side}){lbl_node};")
         else:
             sa, ta = ("east", "west") if dx >= 0 else ("west", "east")
             tikz_edges.append(f"  \\draw[{flow_style}] ({src}.{sa}) -- ({tgt}.{ta}){lbl_node};")
@@ -327,7 +342,7 @@ def build_multi_column_flowchart_tikz(
     >={{Stealth[length=2.4mm]}},
     base/.style={{
       line width=0.7pt, align=center, font=\\sffamily\\small,
-      minimum width=2.2cm, minimum height=0.85cm,
+      text width=3.4cm, minimum width=2.2cm, minimum height=0.85cm, inner sep=4pt,
     }},
     terminal/.style={{base, shape=rounded rectangle, draw=otteal!70!black, fill=otteal!16}},
     circle/.style={{base, shape=circle, minimum width=1.0cm, minimum height=1.0cm, inner sep=2pt, draw=otteal!70!black, fill=otteal!16}},
@@ -593,3 +608,204 @@ def apply_operations(
                     tex = tex.replace(param_anchor, param_anchor + insert_line, 1)
 
     return tex
+
+
+def build_faithful_tikz_from_structure(
+    struct: DiagramStructure,
+    canvas_width_cm: float = 14.0,
+    canvas_height_cm: float = 10.0,
+) -> str:
+    """
+    Generate standalone TikZ faithfully using the user's exact coordinates & sizes
+    from the visual editor (without re-laying out nodes).
+    """
+    if not struct.nodes:
+        return "% Empty diagram structure"
+
+    nodes_by_id = {str(n.id): n for n in struct.nodes}
+    is_block = struct.diagram_type == "block_diagram"
+    node_coords_cm: dict[str, tuple[float, float]] = {}
+    tikz_nodes = []
+
+    for n in struct.nodes:
+        nid = str(n.id)
+        if n.bbox is not None:
+            bx, by, bw, bh = n.bbox.x, n.bbox.y, n.bbox.w, n.bbox.h
+        else:
+            px = float(n.approx_position.x) if n.approx_position else 500.0
+            py = float(n.approx_position.y) if n.approx_position else 500.0
+            bx = max(0.0, min(1.0, px / 1000.0 if px > 1.5 else px))
+            by = max(0.0, min(1.0, py / 1000.0 if py > 1.5 else py))
+            bw, bh = (0.06, 0.06) if n.size_class == "small" else (0.14, 0.09)
+
+        x_cm = _snap_pos_cm(bx * canvas_width_cm)
+        y_cm = _snap_pos_cm((1.0 - by) * canvas_height_cm)
+        w_cm = _snap_dim_cm(bw * canvas_width_cm, 0.6, 4.5)
+        h_cm = _snap_dim_cm(bh * canvas_height_cm, 0.6, 4.5)
+        node_coords_cm[nid] = (x_cm, y_cm)
+
+        style = get_shape_style(n.type)
+        if is_block and style == "process":
+            style = "operator" if n.size_class == "small" else "block"
+        label = format_block_diagram_label(n.label) if is_block else escape_latex_text(n.label)
+        size_opts = "" if style in ("text", "circle") else f", minimum width={w_cm}cm, minimum height={h_cm}cm"
+        tikz_nodes.append(
+            f"  \\node[{style}{size_opts}] ({nid}) at ({x_cm}cm, {y_cm}cm) {{{label}}};"
+        )
+
+    tikz_edges = []
+    consumed_rev = set()
+    edge_pairs = {(str(e.from_id), str(e.to_id)): (e.label or "") for e in struct.edges}
+
+    for e in struct.edges:
+        src = str(e.from_id)
+        tgt = str(e.to_id)
+        if src not in node_coords_cm or tgt not in node_coords_cm:
+            continue
+        if (src, tgt) in consumed_rev:
+            continue
+
+        is_bidir = bool(getattr(e, "bidirectional", False))
+        lbl_clean = (e.label or "").strip()
+        rev_lbl = edge_pairs.get((tgt, src), "").strip()
+        if not is_bidir and src != tgt and (tgt, src) in edge_pairs and (not lbl_clean or not rev_lbl or lbl_clean == rev_lbl):
+            is_bidir = True
+            consumed_rev.add((tgt, src))
+
+        edge_style = "flow, <->" if is_bidir else "flow"
+        sx, sy = node_coords_cm[src]
+        tx, ty = node_coords_cm[tgt]
+        dx, dy = tx - sx, ty - sy
+        lbl_fmt = format_block_diagram_label(lbl_clean) if is_block else escape_latex_text(lbl_clean)
+        lbl_node = f" node[midway, above, elabel] {{{lbl_fmt}}}" if lbl_clean else ""
+
+        if src == tgt:
+            tikz_edges.append(f"  \\draw[{edge_style}] ({src}.east) -- ++(0.9cm, 0) |- ({tgt}.north){lbl_node};")
+        elif abs(dy) <= 0.15 and abs(dx) >= 0.15:
+            sa, ta = ("east", "west") if dx >= 0 else ("west", "east")
+            tikz_edges.append(f"  \\draw[{edge_style}] ({src}.{sa}) -- ({tgt}.{ta}){lbl_node};")
+        elif abs(dx) <= 0.15 and abs(dy) >= 0.15:
+            sa, ta = ("north", "south") if dy >= 0 else ("south", "north")
+            lbl_v = f" node[midway, right, elabel] {{{lbl_fmt}}}" if lbl_clean else ""
+            tikz_edges.append(f"  \\draw[{edge_style}] ({src}.{sa}) -- ({tgt}.{ta}){lbl_v};")
+        elif abs(dx) >= abs(dy):
+            sa = "east" if dx >= 0 else "west"
+            ta = "south" if dy >= 0 else "north"
+            tikz_edges.append(f"  \\draw[{edge_style}] ({src}.{sa}) -| ({tgt}.{ta}){lbl_node};")
+        else:
+            sa = "north" if dy >= 0 else "south"
+            ta = "west" if dx >= 0 else "east"
+            tikz_edges.append(f"  \\draw[{edge_style}] ({src}.{sa}) |- ({tgt}.{ta}){lbl_node};")
+
+    nodes_str = "\n".join(tikz_nodes)
+    edges_str = "\n".join(tikz_edges)
+
+    return f"""\\documentclass[border=8pt]{{standalone}}
+\\usepackage{{tikz}}
+\\usetikzlibrary{{positioning, arrows.meta, shapes.geometric, shapes.misc}}
+
+\\definecolor{{otblue}}{{HTML}}{{0072B2}}
+\\definecolor{{otorange}}{{HTML}}{{E69F00}}
+\\definecolor{{otteal}}{{HTML}}{{009E73}}
+\\definecolor{{otpurple}}{{HTML}}{{CC79A7}}
+\\definecolor{{otgray}}{{HTML}}{{5A5A5A}}
+
+\\begin{{document}}
+\\begin{{tikzpicture}}[
+    >={{Stealth[length=2.4mm]}},
+    base/.style={{
+      line width=0.7pt, align=center, font=\\sffamily\\small,
+    }},
+    terminal/.style={{base, shape=rounded rectangle, draw=otteal!70!black, fill=otteal!16}},
+    circle/.style={{base, shape=circle, minimum width=1.0cm, minimum height=1.0cm, inner sep=2pt, draw=otteal!70!black, fill=otteal!16}},
+    process/.style={{base, rounded corners=3pt, draw=otblue!70!black, fill=otblue!16}},
+    io/.style={{base, shape=trapezium, trapezium left angle=70, trapezium right angle=110,
+      draw=otblue!70!black, fill=otblue!16, inner sep=4pt}},
+    decision/.style={{base, shape=diamond, aspect=2.0, inner sep=1pt,
+      draw=otorange!80!black, fill=otorange!20}},
+    block/.style={{base, rounded corners=3pt, draw=otgray!80, fill=otgray!6}},
+    operator/.style={{base, rounded corners=2pt, draw=otgray!80, fill=otgray!12, font=\\sffamily\\scriptsize, inner sep=3pt}},
+    text/.style={{base, draw=none, fill=none, font=\\sffamily\\small}},
+    flow/.style={{draw=otgray!75, line width=0.9pt, ->}},
+    elabel/.style={{font=\\sffamily\\footnotesize, text=otgray}},
+  ]
+
+{nodes_str}
+
+{edges_str}
+
+\\end{{tikzpicture}}
+\\end{{document}}
+"""
+
+
+def autolayout_diagram_structure(struct: DiagramStructure) -> DiagramStructure:
+    """
+    Recompute tidy layered coordinates (top-to-bottom BFS) for all nodes in a DiagramStructure
+    while preserving node IDs, types, labels, sizes, and edges.
+    """
+    if not struct.nodes:
+        return struct
+
+    from collections import deque
+
+    adj: dict[str, list[str]] = {n.id: [] for n in struct.nodes}
+    indeg: dict[str, int] = {n.id: 0 for n in struct.nodes}
+    for e in struct.edges:
+        if e.from_id in adj and e.to_id in indeg and e.from_id != e.to_id:
+            adj[e.from_id].append(e.to_id)
+            indeg[e.to_id] += 1
+
+    roots = [n.id for n in struct.nodes if indeg[n.id] == 0]
+    if not roots:
+        roots = [struct.nodes[0].id]
+
+    level: dict[str, int] = {}
+    q = deque()
+    for r in roots:
+        level[r] = 0
+        q.append(r)
+
+    while q:
+        u = q.popleft()
+        for v in adj[u]:
+            if v not in level:
+                level[v] = level[u] + 1
+                q.append(v)
+
+    # Assign any unreachable cycle components
+    max_lvl = max(level.values(), default=0)
+    for n in struct.nodes:
+        if n.id not in level:
+            max_lvl += 1
+            level[n.id] = max_lvl
+
+    rows: dict[int, list[Any]] = {}
+    for n in struct.nodes:
+        rows.setdefault(level[n.id], []).append(n)
+
+    num_rows = max(1, len(rows))
+    sorted_levels = sorted(rows.keys())
+
+    updated_nodes = []
+    for row_idx, lvl in enumerate(sorted_levels):
+        row_nodes = sorted(
+            rows[lvl],
+            key=lambda node: float(node.approx_position.x) if node.approx_position else 500.0,
+        )
+        cy = 0.5 if num_rows == 1 else (0.12 + (row_idx / max(1, num_rows - 1)) * 0.76)
+        cols = len(row_nodes)
+        for col_idx, node in enumerate(row_nodes):
+            cx = 0.5 if cols == 1 else (0.18 + (col_idx / max(1, cols - 1)) * 0.64)
+            bw = node.bbox.w if node.bbox else (0.06 if node.size_class == "small" else 0.14)
+            bh = node.bbox.h if node.bbox else (0.06 if node.size_class == "small" else 0.08)
+            copy_n = node.model_copy(deep=True)
+            copy_n.approx_position = {"x": round(cx * 1000.0, 1), "y": round(cy * 1000.0, 1)}
+            copy_n.bbox = {"x": round(cx, 4), "y": round(cy, 4), "w": bw, "h": bh}
+            updated_nodes.append(copy_n)
+
+    return DiagramStructure.model_validate({
+        "diagram_type": struct.diagram_type,
+        "nodes": [n.model_dump() for n in updated_nodes],
+        "edges": [e.model_dump() for e in struct.edges],
+    })

@@ -53,6 +53,7 @@ def save_job_file(
     job_dir = settings.storage_dir / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
     local_path = job_dir / filename
+    local_path.parent.mkdir(parents=True, exist_ok=True)
     
     # Write to local disk cache
     if isinstance(data, Path):

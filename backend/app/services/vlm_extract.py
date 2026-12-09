@@ -1176,15 +1176,15 @@ def detect_dense_diagram_boxes(image_path: Path) -> List[Tuple[float, float, flo
 
             # Verify enclosed box border exists on at least 3 sides (rejects open line bundles & faint ruling lines)
             # Ruling lines in notebook paper are typically light grey (~165-205), while pen ink/digital borders are darker
-            is_digital = float(np.mean(gray > 240)) > 0.70
-            border_thresh = 205 if is_digital else 150
+            is_digital = float(np.mean(gray > 225)) > 0.55
+            border_thresh = 210 if is_digital else 150
             top_strip = gray[ry:min(img_h, ry + 4), rx:rx + rw]
             bot_strip = gray[max(0, ry + rh - 4):ry + rh, rx:rx + rw]
             left_strip = gray[ry:ry + rh, rx:min(img_w, rx + 4)]
             right_strip = gray[ry:ry + rh, max(0, rx + rw - 4):rx + rw]
             sides_ok = sum(
                 1 for st in (top_strip, bot_strip, left_strip, right_strip)
-                if st.size > 0 and float(np.mean(st < border_thresh)) >= 0.28
+                if st.size > 0 and float(np.mean(st < border_thresh)) >= 0.20
             )
             if sides_ok < 3:
                 continue

@@ -345,29 +345,81 @@ def _render_multi_column_flowchart_svg(struct: DiagramStructure) -> str:
     span_x = max(1.0, max_x - min_x)
     span_y = max(1.0, max_y - min_y)
 
-    svg_w, svg_h = 880, 680
-    pad_x, pad_y = 115, 65
+    svg_w = 1040
+    pad_x, pad_y = 145, 55
     usable_w = svg_w - 2 * pad_x
-    usable_h = svg_h - 2 * pad_y
 
+    # Wrap labels and compute per-node dimensions so text never overflows any box
+    node_lines: dict[str, list[str]] = {}
+    node_dims: dict[str, tuple[int, int]] = {}
+    for n in struct.nodes:
+        nid = str(n.id)
+        wrapped: list[str] = []
+        for para in (n.label or "").splitlines():
+            p_clean = para.strip()
+            if p_clean:
+                wrapped.extend(textwrap.wrap(p_clean, width=26) or [p_clean])
+        if not wrapped:
+            wrapped = [""]
+        escaped = [html.escape(l) for l in wrapped]
+        max_chars = max((len(l) for l in wrapped), default=1)
+        nbw = max(145, min(260, int(max_chars * 6.8 + 28)))
+        nbh = max(44, len(escaped) * 15 + 18)
+        node_lines[nid] = escaped
+        node_dims[nid] = (nbw, nbh)
+
+    # Group into Y rows and space rows dynamically by each row's tallest box
     raw_ys = [
-        pad_y + ((float(n.approx_position.y) - min_y) / span_y) * usable_h
-        if n.approx_position else svg_h / 2.0
+        ((float(n.approx_position.y) - min_y) / span_y) * 600.0 if n.approx_position else 300.0
         for n in struct.nodes
     ]
-    y_rows = _cluster_coords_1d(raw_ys, tolerance=42.0)
-
+    y_rows = _cluster_coords_1d(raw_ys, tolerance=45.0)
+    row_nodes: dict[int, list[str]] = {i: [] for i in range(len(y_rows))}
     coords: dict[str, tuple[int, int]] = {}
+    node_row: dict[str, int] = {}
+
+    for n in struct.nodes:
+        nid = str(n.id)
+        ny_val = ((float(n.approx_position.y) - min_y) / span_y) * 600.0 if n.approx_position else 300.0
+        r_idx = _nearest_cluster_idx(ny_val, y_rows) if y_rows else 0
+        node_row[nid] = r_idx
+        row_nodes.setdefault(r_idx, []).append(nid)
+
+    row_y_px: dict[int, int] = {}
+    cur_y = float(pad_y)
+    for r_idx in sorted(row_nodes.keys()):
+        r_nids = row_nodes[r_idx]
+        max_h = max((node_dims[nid][1] for nid in r_nids), default=44)
+        row_y_px[r_idx] = int(round(cur_y + max_h / 2.0))
+        cur_y += max_h + 46.0
+
+    svg_h = max(680, int(round(cur_y + pad_y - 20)))
+
+    raw_xs = [
+        pad_x + ((float(n.approx_position.x) - min_x) / span_x) * usable_w if n.approx_position else svg_w / 2.0
+        for n in struct.nodes
+    ]
+    x_cols = _cluster_coords_1d(raw_xs, tolerance=65.0)
+
     for n in struct.nodes:
         nid = str(n.id)
         nx = (float(n.approx_position.x) - min_x) / span_x if n.approx_position else 0.5
-        ny = (float(n.approx_position.y) - min_y) / span_y if n.approx_position else 0.5
-        x_px = int(round(pad_x + nx * usable_w))
-        y_raw = pad_y + ny * usable_h
-        y_px = int(round(min(y_rows, key=lambda c: abs(c - y_raw)))) if y_rows else int(round(y_raw))
-        coords[nid] = (x_px, y_px)
+        x_raw = pad_x + nx * usable_w
+        x_px = int(round(min(x_cols, key=lambda c: abs(c - x_raw)))) if x_cols else int(round(x_raw))
+        coords[nid] = (x_px, row_y_px[node_row[nid]])
 
-    bw, bh = 160, 44
+    # Nudge horizontally within each row if widened boxes overlap
+    for r_nids in row_nodes.values():
+        r_sorted = sorted(r_nids, key=lambda nid: coords[nid][0])
+        for i in range(1, len(r_sorted)):
+            prev_id, cur_id = r_sorted[i - 1], r_sorted[i]
+            px, py = coords[prev_id]
+            cx, cy = coords[cur_id]
+            min_sep = (node_dims[prev_id][0] + node_dims[cur_id][0]) // 2 + 24
+            if cx - px < min_sep:
+                cx = px + min_sep
+                coords[cur_id] = (cx, cy)
+                svg_w = max(svg_w, cx + node_dims[cur_id][0] // 2 + 40)
 
     svg_defs = """  <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
@@ -388,32 +440,63 @@ def _render_multi_column_flowchart_svg(struct: DiagramStructure) -> str:
             continue
         sx, sy = coords[src]
         tx, ty = coords[tgt]
+        s_bw, s_bh = node_dims[src]
+        t_bw, t_bh = node_dims[tgt]
+        s_type = (nodes_by_id[src].type or "process").lower()
+        t_type = (nodes_by_id[tgt].type or "process").lower()
+        s_hw = 76 if s_type in ("decision", "condition", "diamond", "rhombus") else (22 if s_type in ("circle", "disc", "dot") else s_bw // 2)
+        s_hh = 40 if s_type in ("decision", "condition", "diamond", "rhombus") else (22 if s_type in ("circle", "disc", "dot") else s_bh // 2)
+        t_hw = 76 if t_type in ("decision", "condition", "diamond", "rhombus") else (22 if t_type in ("circle", "disc", "dot") else t_bw // 2)
+        t_hh = 40 if t_type in ("decision", "condition", "diamond", "rhombus") else (22 if t_type in ("circle", "disc", "dot") else t_bh // 2)
         lbl = html.escape((e.label or "").strip())
 
-        if ty > sy + 20:
-            # Downward flow
-            x1, y1 = sx, sy + bh // 2
-            x2, y2 = tx, ty - bh // 2
+        if ty > sy + 20 and abs(tx - sx) <= 14:
+            # Straight vertical flow
+            x1, y1 = sx, sy + s_hh
+            x2, y2 = tx, ty - t_hh
             edge_elements.append(
                 f'  <line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="#5A5A5A" stroke-width="1.8" marker-end="url(#arrow)" />'
             )
             mx, my = (x1 + x2) // 2, (y1 + y2) // 2
-        elif ty < sy - 20:
-            # Upward feedback loop
-            x1, y1 = sx + bw // 2, sy
-            x2, y2 = tx + bw // 2, ty
-            cx = max(x1, x2) + 55
-            path_d = f"M {x1} {y1} Q {cx} {(y1 + y2)//2} {x2} {y2}"
+        elif ty > sy + 20:
+            # Orthogonal branching / merging (-| for decision fan-out, |- for merge)
+            if s_type in ("decision", "condition", "diamond", "rhombus"):
+                x1 = sx + s_hw if tx >= sx else sx - s_hw
+                y1 = sy
+                x2, y2 = tx, ty - t_hh
+                path_d = f"M {x1} {y1} L {x2} {y1} L {x2} {y2}"
+                mx, my = (x1 + x2) // 2, y1 - 8
+            else:
+                x1, y1 = sx, sy + s_hh
+                x2 = tx - t_hw if tx >= sx else tx + t_hw
+                y2 = ty
+                path_d = f"M {x1} {y1} L {x1} {y2} L {x2} {y2}"
+                mx, my = (x1 + x2) // 2, y2 - 8
+            edge_elements.append(
+                f'  <path d="{path_d}" fill="none" stroke="#5A5A5A" stroke-width="1.8" marker-end="url(#arrow)" />'
+            )
+        elif ty < sy - 20 or src == tgt:
+            # Orthogonal upward feedback / self-loop around outer gutter
+            go_left = sx <= svg_w / 2
+            if go_left:
+                gutter_x = min(sx - s_hw, tx - t_hw) - 36
+                x1, y1 = sx - s_hw, sy
+                x2, y2 = tx - t_hw, ty
+            else:
+                gutter_x = max(sx + s_hw, tx + t_hw) + 36
+                x1, y1 = sx + s_hw, sy
+                x2, y2 = tx + t_hw, ty
+            path_d = f"M {x1} {y1} L {gutter_x} {y1} L {gutter_x} {y2} L {x2} {y2}"
             edge_elements.append(
                 f'  <path d="{path_d}" fill="none" stroke="#CC79A7" stroke-width="1.8" marker-end="url(#loop-arrow)" />'
             )
-            mx, my = cx - 10, (y1 + y2) // 2
+            mx, my = gutter_x, (y1 + y2) // 2
         else:
             # Horizontal
             if tx >= sx:
-                x1, y1, x2, y2 = sx + bw // 2, sy, tx - bw // 2, ty
+                x1, y1, x2, y2 = sx + s_hw, sy, tx - t_hw, ty
             else:
-                x1, y1, x2, y2 = sx - bw // 2, sy, tx + bw // 2, ty
+                x1, y1, x2, y2 = sx - s_hw, sy, tx + t_hw, ty
             edge_elements.append(
                 f'  <line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="#5A5A5A" stroke-width="1.8" marker-end="url(#arrow)" />'
             )
@@ -432,13 +515,14 @@ def _render_multi_column_flowchart_svg(struct: DiagramStructure) -> str:
     for nid, (x, y) in coords.items():
         n = nodes_by_id[nid]
         ntype = (n.type or "process").lower()
-        lines = [html.escape(l.strip()) for l in (n.label or "").splitlines() if l.strip()] or [""]
+        bw, bh = node_dims[nid]
+        lines = node_lines[nid]
         if len(lines) == 1:
             text_svg = f'<text x="{x}" y="{y + 4}" text-anchor="middle" font-size="12" font-weight="500">{lines[0]}</text>'
         else:
-            start_y = y - (len(lines) - 1) * 7
-            tspans = "\n".join(f'    <tspan x="{x}" dy="{14 if i > 0 else 0}">{line}</tspan>' for i, line in enumerate(lines))
-            text_svg = f'<text x="{x}" y="{start_y}" text-anchor="middle" font-size="11" font-weight="500">\n{tspans}\n  </text>'
+            start_y = y - (len(lines) - 1) * 7.5 + 4
+            tspans = "\n".join(f'    <tspan x="{x}" dy="{15 if i > 0 else 0}">{line}</tspan>' for i, line in enumerate(lines))
+            text_svg = f'<text x="{x}" y="{start_y:.1f}" text-anchor="middle" font-size="11" font-weight="500">\n{tspans}\n  </text>'
 
         if ntype in ["start", "end", "terminal"]:
             node_elements.append(

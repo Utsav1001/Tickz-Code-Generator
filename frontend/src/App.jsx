@@ -4,18 +4,84 @@ import { ResultView } from './components/ResultView';
 import { UploadForm } from './components/UploadForm';
 import { LoadingAnimation } from './components/LoadingAnimation';
 import { ToastContainer } from './components/Toast';
+import { VisualEditorPage } from './pages/VisualEditorPage';
 import { BlurFade } from './components/ui/blur-fade';
 import { Sun, Moon, GitFork, HelpCircle, Mail, X } from 'lucide-react';
 import './App.css';
 
 export function App() {
+  const [editorJobId, setEditorJobId] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const m = window.location.pathname.match(/^\/editor\/([^/]+)/);
+      return m ? decodeURIComponent(m[1]) : null;
+    }
+    return null;
+  });
+
   const [activeJobId, setActiveJobId] = useState(() => {
     if (typeof window !== 'undefined') {
+      const m = window.location.pathname.match(/^\/editor\/([^/]+)/);
+      if (m) return decodeURIComponent(m[1]);
       const params = new URLSearchParams(window.location.search);
       return params.get('job_id') || null;
     }
     return null;
   });
+
+  useEffect(() => {
+    const onPop = () => {
+      const m = window.location.pathname.match(/^\/editor\/([^/]+)/);
+      if (m) {
+        const jid = decodeURIComponent(m[1]);
+        setEditorJobId(jid);
+        setActiveJobId(jid);
+      } else {
+        setEditorJobId(null);
+        const params = new URLSearchParams(window.location.search);
+        setActiveJobId(params.get('job_id') || null);
+      }
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const openEditor = useCallback((jid) => {
+    setEditorJobId(jid);
+    setActiveJobId(jid);
+    window.history.pushState({}, '', `/editor/${encodeURIComponent(jid)}`);
+  }, []);
+
+  const closeEditor = useCallback((jid) => {
+    setEditorJobId(null);
+    if (!jid || jid === 'scratch' || jid.startsWith('scratch-')) {
+      setActiveJobId(null);
+      window.history.pushState({}, '', '/');
+    } else {
+      setActiveJobId(jid);
+      window.history.pushState({}, '', `/?job_id=${encodeURIComponent(jid)}`);
+    }
+  }, []);
+
+  const [isOpeningEditor, setIsOpeningEditor] = useState(false);
+  const openStandaloneEditor = useCallback(async () => {
+    if (isOpeningEditor) return;
+    setIsOpeningEditor(true);
+    try {
+      const res = await fetch('/jobs/scratch', { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.job_id) {
+          openEditor(data.job_id);
+          return;
+        }
+      }
+      openEditor('scratch');
+    } catch {
+      openEditor('scratch');
+    } finally {
+      setIsOpeningEditor(false);
+    }
+  }, [isOpeningEditor, openEditor]);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState(null);
   const [derulingMode, setDerulingMode] = useState('auto');
@@ -147,7 +213,19 @@ export function App() {
 
       {/* Top Navbar */}
       <nav className="navbar sticky top-0 z-40 backdrop-blur-md bg-white/80 dark:bg-slate-950/80 border-b border-slate-200/80 dark:border-slate-800/80">
-        <div className="nav-brand">
+        <button
+          type="button"
+          onClick={() => {
+            setEditorJobId(null);
+            setActiveJobId(null);
+            setUploadError(null);
+            if (typeof window !== 'undefined' && window.history.pushState) {
+              window.history.pushState({}, '', '/');
+            }
+          }}
+          className="nav-brand cursor-pointer hover:opacity-85 transition-opacity bg-transparent border-0 p-0 text-left"
+          title="Back to main page"
+        >
           <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-sky-500 to-indigo-600 flex items-center justify-center text-white shadow-sm shadow-sky-500/20">
             <span className="text-sm font-bold font-mono">T₂</span>
           </div>
@@ -156,7 +234,7 @@ export function App() {
               Sketch2TikZ
             </span>
           </div>
-        </div>
+        </button>
 
         <div className="nav-links flex items-center gap-2 sm:gap-3">
           <button
@@ -205,6 +283,9 @@ export function App() {
       </nav>
 
       {/* Main Content Area with Smooth Page Transition */}
+      {editorJobId ? (
+        <VisualEditorPage jobId={editorJobId} theme={theme} onBack={() => closeEditor(editorJobId)} />
+      ) : (
       <main className="main-content">
         {!activeJobId ? (
           <BlurFade key="upload-view" duration={0.35} blur="4px">
@@ -214,6 +295,7 @@ export function App() {
               uploadError={uploadError}
               derulingMode={derulingMode}
               setDerulingMode={setDerulingMode}
+              onOpenEditor={openStandaloneEditor}
             />
           </BlurFade>
         ) : (
@@ -229,6 +311,7 @@ export function App() {
                   key={job.job_id}
                   job={job}
                   onReset={handleReset}
+                  onEdit={() => openEditor(job.job_id)}
                   onError={(msg) => addToast('Download Issue', msg, 'error')}
                 />
               </BlurFade>
@@ -236,6 +319,7 @@ export function App() {
           </div>
         )}
       </main>
+      )}
 
       {/* Clean SaaS Footer */}
       <footer className="mt-auto border-t border-zinc-200/80 dark:border-white/[0.08] bg-white/60 dark:bg-zinc-950/60 backdrop-blur-sm">
@@ -285,7 +369,7 @@ export function App() {
           onClick={() => setActiveModal(null)}
         >
           <div
-            className="w-full max-w-md rounded-xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 p-5 shadow-2xl"
+            className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-xl border border-zinc-200 dark:border-white/10 bg-white dark:bg-zinc-900 p-5 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-3">
@@ -303,19 +387,36 @@ export function App() {
             </div>
 
             {activeModal === 'guide' ? (
-              <div className="space-y-3 text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
-                <p>
-                  <strong className="text-zinc-900 dark:text-zinc-100">Ruling Removal:</strong>{' '}
-                  Leave on <em>Auto</em> to clean lined notebook photos while keeping plain diagrams untouched.
-                </p>
-                <p>
-                  <strong className="text-zinc-900 dark:text-zinc-100">Editor Shortcut:</strong>{' '}
-                  Press <code className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">Ctrl+Enter</code> in the TikZ Editor to recompile your changes.
-                </p>
-                <p>
-                  <strong className="text-zinc-900 dark:text-zinc-100">SVG Preview:</strong>{' '}
-                  Use mouse scroll or +/- buttons to zoom, and drag to pan.
-                </p>
+              <div className="space-y-4 text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                <div className="space-y-1.5">
+                  <h4 className="font-semibold text-zinc-900 dark:text-zinc-100">1. Sketch Upload &amp; Code Editor</h4>
+                  <p>
+                    <strong>Ruling Removal:</strong> Leave on <em>Auto</em> to clean lined notebook photos while keeping plain diagrams untouched.
+                  </p>
+                  <p>
+                    <strong>TikZ Code Shortcut:</strong> Press <code className="px-1.5 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">Ctrl+Enter</code> in the Monaco TikZ Editor to recompile, and scroll/drag on the SVG Preview to zoom and pan.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5 pt-2 border-t border-zinc-200 dark:border-white/10">
+                  <h4 className="font-semibold text-zinc-900 dark:text-zinc-100">2. Visual Diagram Editor (Beta)</h4>
+                  <p>
+                    <strong>Nodes:</strong> Click any shape symbol on the left palette to add it. Double-click a node to rename it, or drag its corner handles to resize.
+                  </p>
+                  <p>
+                    <strong>Arrows:</strong> Drag from one node&apos;s purple handle to another to connect. Click any arrow to edit its label, switch between one-way (<code className="font-mono">&rarr;</code>), flip (<code className="font-mono">&#8644;</code>), or bidirectional (<code className="font-mono">&harr;</code>), and change routing or anchor sides.
+                  </p>
+                  <p>
+                    <strong>Shortcuts:</strong> <code className="px-1 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">Ctrl+Z</code> / <code className="px-1 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">Ctrl+Shift+Z</code> (undo/redo), <code className="px-1 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">Ctrl+C</code> / <code className="px-1 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">Ctrl+V</code>, <code className="px-1 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 font-mono">Delete</code>, and the bottom-left lock button to freeze edits.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5 pt-2 border-t border-zinc-200 dark:border-white/10">
+                  <h4 className="font-semibold text-zinc-900 dark:text-zinc-100">3. Function Plot Editor (Beta)</h4>
+                  <p>
+                    Switch to <strong>Function Plot</strong> in the editor toolbar to edit math expressions (e.g., <code className="font-mono">x^2</code>, <code className="font-mono">sin(x)</code>, <code className="font-mono">x*ln(x)</code>, <code className="font-mono">exp(x)</code>), axis ranges, labels, grid/legend, and marked points. Click <strong>Preview Compile</strong> to render and <strong>Download</strong> to export <code className="font-mono">.svg</code>, <code className="font-mono">.png</code>, <code className="font-mono">.pdf</code>, or <code className="font-mono">.tex</code>.
+                  </p>
+                </div>
               </div>
             ) : (
               <div className="space-y-3 text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
