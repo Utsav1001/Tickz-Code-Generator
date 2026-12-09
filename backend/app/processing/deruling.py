@@ -116,47 +116,121 @@ def filter_periodic_ruling_lines(
     return selected_lines if selected_lines else [l for l in lines if abs(l[2] - l[0]) > w * 0.4]
 
 
-def remove_ruling(image: np.ndarray, enabled: bool = True) -> np.ndarray:
+def detect_ruled_lines_auto(gray: np.ndarray) -> tuple[bool, list]:
+    """
+    Auto-detect notebook ruling lines:
+    Requires >= 5 near-horizontal lines, each spanning > 70% of image width,
+    with near-uniform vertical spacing (coefficient of variation < 0.15).
+    """
+    h, w = gray.shape[:2]
+    detected_lines = find_horizontal_ruling_lines(gray)
+    if not detected_lines:
+        return False, []
+
+    # Filter to lines spanning > 70% of image width
+    long_lines = []
+    for line in detected_lines:
+        x1, y1, x2, y2 = line
+        if abs(x2 - x1) > 0.70 * w:
+            long_lines.append(line)
+
+    if len(long_lines) < 5:
+        return False, []
+
+    # Cluster nearby y-positions into distinct ruling rows
+    long_lines.sort(key=lambda l: (l[1] + l[3]) / 2.0)
+    row_ys = []
+    current_group = [long_lines[0]]
+    for line in long_lines[1:]:
+        mid_y = (line[1] + line[3]) / 2.0
+        prev_y = (current_group[-1][1] + current_group[-1][3]) / 2.0
+        if abs(mid_y - prev_y) < 10:
+            current_group.append(line)
+        else:
+            row_ys.append(float(np.mean([(l[1] + l[3]) / 2.0 for l in current_group])))
+            current_group = [line]
+    row_ys.append(float(np.mean([(l[1] + l[3]) / 2.0 for l in current_group])))
+
+    if len(row_ys) < 5:
+        return False, []
+
+    spacings = np.diff(row_ys)
+    mean_spacing = float(np.mean(spacings))
+    if mean_spacing <= 1e-5:
+        return False, []
+
+    cv = float(np.std(spacings) / mean_spacing)
+    if cv < 0.15:
+        return True, long_lines
+
+    return False, []
+
+
+def remove_ruling(
+    image: np.ndarray,
+    enabled: bool = True,
+    mode: str = "auto"
+) -> np.ndarray:
     """
     Detect long, evenly-spaced, near-horizontal ruling lines in notebook paper
-    and inpaint them out.
-    
+    and inpaint them out, while protecting dark ink pixels.
+
     Args:
         image: np.ndarray (Grayscale or BGR)
-        enabled: bool flag to enable/disable ruling line removal
-        
+        enabled: legacy bool flag (if False, forces mode='off')
+        mode: 'auto' | 'on' | 'off'
+
     Returns:
         np.ndarray: Cleaned image with notebook ruling lines inpainted
     """
-    if not enabled:
+    effective_mode = "off" if (not enabled or mode == "off") else mode
+    if effective_mode == "off":
         return image
-    
+
     is_color = len(image.shape) == 3 and image.shape[2] == 3
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if is_color else image.copy()
     h, w = gray.shape[:2]
-    
-    # Detect candidate horizontal ruling lines
-    detected_lines = find_horizontal_ruling_lines(gray)
-    ruling_lines = filter_periodic_ruling_lines(detected_lines, (h, w))
-    
-    if not ruling_lines:
-        return image
-    
+
+    if effective_mode == "auto":
+        should_remove, ruling_lines = detect_ruled_lines_auto(gray)
+        if not should_remove or not ruling_lines:
+            return image
+    else:
+        detected_lines = find_horizontal_ruling_lines(gray)
+        ruling_lines = filter_periodic_ruling_lines(detected_lines, (h, w))
+        if not ruling_lines:
+            return image
+
     # Create line inpaint mask
     mask = np.zeros((h, w), dtype=np.uint8)
     for line in ruling_lines:
         pts = np.array(line).ravel()
         if len(pts) >= 4:
             cv2.line(mask, (int(pts[0]), int(pts[1])), (int(pts[2]), int(pts[3])), 255, thickness=2)
-        
+
     # Dilate mask slightly to cover line thickness and anti-aliasing
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
     dilated_mask = cv2.dilate(mask, kernel, iterations=1)
-    
+
+    # Protect dark ink: only inpaint pixels that are lighter or more coloured than the ink threshold
+    otsu_thresh, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    ink_thresh = min(130.0, float(otsu_thresh) * 0.75)
+    lighter_than_ink = gray > ink_thresh
+    if is_color:
+        hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+        more_coloured = hsv[:, :, 1] > 35
+        safe_to_inpaint = np.logical_or(lighter_than_ink, more_coloured)
+    else:
+        safe_to_inpaint = lighter_than_ink
+
+    protected_mask = np.where(np.logical_and(dilated_mask > 0, safe_to_inpaint), np.uint8(255), np.uint8(0))
+    if not np.any(protected_mask):
+        return image
+
     # Inpaint the masked ruling lines
     if is_color:
-        inpainted = cv2.inpaint(image, dilated_mask, inpaintRadius=3, flags=cv2.INPAINT_TELEA)
+        inpainted = cv2.inpaint(image, protected_mask, inpaintRadius=3, flags=cv2.INPAINT_TELEA)
     else:
-        inpainted = cv2.inpaint(gray, dilated_mask, inpaintRadius=3, flags=cv2.INPAINT_TELEA)
-        
+        inpainted = cv2.inpaint(gray, protected_mask, inpaintRadius=3, flags=cv2.INPAINT_TELEA)
+
     return inpainted

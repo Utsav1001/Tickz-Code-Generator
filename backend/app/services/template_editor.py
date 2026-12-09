@@ -39,6 +39,8 @@ def get_shape_style(node_type: str) -> str:
     ntype = (node_type or "process").lower()
     if ntype in ["start", "end", "terminal"]:
         return "terminal"
+    elif ntype == "circle":
+        return "circle"
     elif ntype in ["decision", "condition", "rhombus", "diamond"]:
         return "decision"
     elif ntype in ["io", "input", "output", "parallelogram", "data"]:
@@ -139,9 +141,7 @@ def build_block_diagram_tikz(
         h_cm = _snap_dim_cm(bh * canvas_height_cm, 0.6, 4.0)
         node_coords_cm[nid] = (x_cm, y_cm)
 
-        style = get_shape_style(n.type)
-        if style == "process":
-            style = "block"
+        style = "operator" if n.size_class == "small" else "block"
         label = format_block_diagram_label(n.label)
         tikz_nodes.append(
             f"  \\node[{style}, minimum width={w_cm:.1f}cm, minimum height={h_cm:.1f}cm] ({nid}) at ({x_cm:.1f}cm, {y_cm:.1f}cm) {{{label}}};"
@@ -175,11 +175,12 @@ def build_block_diagram_tikz(
 
         lbl_node = f" node[midway, above, elabel] {{{format_block_diagram_label(lbl_clean)}}}" if lbl_clean else ""
 
-        # Orthogonal routing chosen from relative node positions using facing anchors
-        if abs(dy) < 0.45 and abs(dx) >= 0.45:
+        # Snap edge endpoints to a straight line when within 0.15cm of level;
+        # otherwise use orthogonal routing chosen from relative node positions.
+        if abs(dy) <= 0.15 and abs(dx) >= 0.15:
             sa, ta = ("east", "west") if dx >= 0 else ("west", "east")
             tikz_edges.append(f"  \\draw[{edge_style}] ({src}.{sa}) -- ({tgt}.{ta}){lbl_node};")
-        elif abs(dx) < 0.45 and abs(dy) >= 0.45:
+        elif abs(dx) <= 0.15 and abs(dy) >= 0.15:
             sa, ta = ("north", "south") if dy >= 0 else ("south", "north")
             lbl_v = f" node[midway, right, elabel] {{{format_block_diagram_label(lbl_clean)}}}" if lbl_clean else ""
             tikz_edges.append(f"  \\draw[{edge_style}] ({src}.{sa}) -- ({tgt}.{ta}){lbl_v};")
@@ -211,13 +212,132 @@ def build_block_diagram_tikz(
     base/.style={{
       line width=0.7pt, align=center, font=\\sffamily\\small,
     }},
+    block/.style={{base, rounded corners=3pt, draw=otgray!80, fill=otgray!6}},
+    operator/.style={{base, rounded corners=2pt, draw=otgray!80, fill=otgray!12, font=\\sffamily\\scriptsize, inner sep=3pt}},
+    flow/.style={{draw=otgray!75, line width=0.9pt, ->}},
+    elabel/.style={{font=\\sffamily\\footnotesize, text=otgray}},
+  ]
+
+{nodes_str}
+
+{edges_str}
+
+\\end{{tikzpicture}}
+\\end{{document}}
+"""
+
+
+def _cluster_1d_fc(values: List[float], tolerance: float) -> List[float]:
+    if not values:
+        return []
+    sorted_vals = sorted(values)
+    clusters: List[List[float]] = [[sorted_vals[0]]]
+    for v in sorted_vals[1:]:
+        if abs(v - (sum(clusters[-1]) / len(clusters[-1]))) <= tolerance:
+            clusters[-1].append(v)
+        else:
+            clusters.append([v])
+    return [sum(c) / len(c) for c in clusters]
+
+
+def build_multi_column_flowchart_tikz(
+    struct: DiagramStructure,
+    canvas_width_cm: float = 14.0,
+    canvas_height_cm: float = 11.0
+) -> str:
+    """
+    2D layered TikZ generator for multi-branch / multi-column flowcharts
+    (e.g. 3-way decision fan-outs and cross-connected DAGs).
+    """
+    nodes_by_id = {str(n.id): n for n in struct.nodes}
+    xs = [float(n.approx_position.x) for n in struct.nodes if n.approx_position]
+    ys = [float(n.approx_position.y) for n in struct.nodes if n.approx_position]
+    min_x, max_x = (min(xs), max(xs)) if xs else (0.0, 1000.0)
+    min_y, max_y = (min(ys), max(ys)) if ys else (0.0, 1000.0)
+    span_x = max(1.0, max_x - min_x)
+    span_y = max(1.0, max_y - min_y)
+
+    # Snap Y positions into horizontal rows
+    raw_ys = []
+    for n in struct.nodes:
+        ny = (float(n.approx_position.y) - min_y) / span_y if n.approx_position else 0.5
+        raw_ys.append(ny * canvas_height_cm)
+    y_clusters = _cluster_1d_fc(raw_ys, tolerance=0.75)
+
+    node_coords_cm: dict[str, tuple[float, float]] = {}
+    tikz_nodes = []
+    for n in struct.nodes:
+        nid = str(n.id)
+        nx = (float(n.approx_position.x) - min_x) / span_x if n.approx_position else 0.5
+        ny = (float(n.approx_position.y) - min_y) / span_y if n.approx_position else 0.5
+        x_cm = _snap_pos_cm(nx * canvas_width_cm)
+        y_raw = (1.0 - ny) * canvas_height_cm
+        # Snap to nearest Y row cluster
+        if y_clusters:
+            ny_cm = ny * canvas_height_cm
+            nearest_y = min(y_clusters, key=lambda c: abs(c - ny_cm))
+            y_cm = _snap_pos_cm(canvas_height_cm - nearest_y)
+        else:
+            y_cm = _snap_pos_cm(y_raw)
+        node_coords_cm[nid] = (x_cm, y_cm)
+        style = get_shape_style(n.type)
+        label = escape_latex_text(n.label)
+        tikz_nodes.append(f"  \\node[{style}] ({nid}) at ({x_cm}cm, {y_cm}cm) {{{label}}};")
+
+    tikz_edges = []
+    for e in struct.edges:
+        src = str(e.from_id)
+        tgt = str(e.to_id)
+        if src not in node_coords_cm or tgt not in node_coords_cm:
+            continue
+        is_bidir = bool(getattr(e, "bidirectional", False))
+        flow_style = "flow, <->" if is_bidir else "flow"
+        sx, sy = node_coords_cm[src]
+        tx, ty = node_coords_cm[tgt]
+        dx, dy = tx - sx, ty - sy
+        lbl_clean = (e.label or "").strip()
+        lbl_node = f" node[midway, fill=white, inner sep=1.5pt, elabel] {{{escape_latex_text(lbl_clean)}}}" if lbl_clean else ""
+
+        if dy < -0.3:
+            # Downward flow
+            tikz_edges.append(f"  \\draw[{flow_style}] ({src}.south) -- ({tgt}.north){lbl_node};")
+        elif dy > 0.3:
+            # Upward feedback loop (route around outside)
+            bend = "bend right=35" if dx <= 0 else "bend left=35"
+            tikz_edges.append(f"  \\draw[loop, {bend}] ({src}.east) to{lbl_node} ({tgt}.east);")
+        else:
+            sa, ta = ("east", "west") if dx >= 0 else ("west", "east")
+            tikz_edges.append(f"  \\draw[{flow_style}] ({src}.{sa}) -- ({tgt}.{ta}){lbl_node};")
+
+    nodes_str = "\n".join(tikz_nodes)
+    edges_str = "\n".join(tikz_edges)
+
+    return f"""\\documentclass[border=8pt]{{standalone}}
+\\usepackage{{tikz}}
+\\usetikzlibrary{{positioning, arrows.meta, shapes.geometric, shapes.misc}}
+
+\\definecolor{{otblue}}{{HTML}}{{0072B2}}
+\\definecolor{{otorange}}{{HTML}}{{E69F00}}
+\\definecolor{{otteal}}{{HTML}}{{009E73}}
+\\definecolor{{otpurple}}{{HTML}}{{CC79A7}}
+\\definecolor{{otgray}}{{HTML}}{{5A5A5A}}
+
+\\begin{{document}}
+\\begin{{tikzpicture}}[
+    >={{Stealth[length=2.4mm]}},
+    base/.style={{
+      line width=0.7pt, align=center, font=\\sffamily\\small,
+      minimum width=2.2cm, minimum height=0.85cm,
+    }},
     terminal/.style={{base, shape=rounded rectangle, draw=otteal!70!black, fill=otteal!16}},
-    block/.style={{base, rounded corners=3pt, draw=otblue!70!black, fill=otblue!16}},
+    circle/.style={{base, shape=circle, minimum width=1.0cm, minimum height=1.0cm, inner sep=2pt, draw=otteal!70!black, fill=otteal!16}},
+    process/.style={{base, rounded corners=3pt, draw=otblue!70!black, fill=otblue!16}},
     io/.style={{base, shape=trapezium, trapezium left angle=70, trapezium right angle=110,
       draw=otblue!70!black, fill=otblue!16, inner sep=4pt}},
-    decision/.style={{base, shape=diamond, aspect=2.2, inner sep=1pt,
-      draw=otorange!80!black, fill=otorange!20}},
+    decision/.style={{base, shape=diamond, aspect=2.0, inner sep=1pt,
+      draw=otorange!80!black, fill=otorange!20, minimum width=2.4cm}},
     flow/.style={{draw=otgray!75, line width=0.9pt, ->}},
+    loop/.style={{draw=otpurple!85!black, line width=1.0pt, ->}},
     elabel/.style={{font=\\sffamily\\footnotesize, text=otgray}},
   ]
 
@@ -245,6 +365,10 @@ def build_dynamic_tikz_from_structure(
     if struct.diagram_type == "block_diagram":
         return build_block_diagram_tikz(struct)
 
+    pos_xs = [float(n.approx_position.x) for n in struct.nodes if n.approx_position]
+    if len(_cluster_1d_fc(pos_xs, tolerance=90.0)) >= 3:
+        return build_multi_column_flowchart_tikz(struct)
+
     nodes_by_id = {str(n.id): n for n in struct.nodes}
     adj_out = {str(n.id): [] for n in struct.nodes}
     adj_in = {str(n.id): [] for n in struct.nodes}
@@ -263,12 +387,15 @@ def build_dynamic_tikz_from_structure(
     x_base = positions[0].x if positions else 300.0
 
     spine_candidates = []
-    side_candidates = []
+    left_side_candidates = []
+    right_side_candidates = []
 
     for n in struct.nodes:
         nid = str(n.id)
         if n.approx_position and (n.approx_position.x - x_base > 100):
-            side_candidates.append(nid)
+            right_side_candidates.append(nid)
+        elif n.approx_position and (x_base - n.approx_position.x > 100):
+            left_side_candidates.append(nid)
         else:
             spine_candidates.append(nid)
 
@@ -279,10 +406,16 @@ def build_dynamic_tikz_from_structure(
     )
 
     # Sort side nodes by Y coordinate
-    side_nodes = sorted(
-        side_candidates,
+    left_side_nodes = sorted(
+        left_side_candidates,
         key=lambda nid: (nodes_by_id[nid].approx_position.y if nodes_by_id[nid].approx_position else 0.0)
     )
+    right_side_nodes = sorted(
+        right_side_candidates,
+        key=lambda nid: (nodes_by_id[nid].approx_position.y if nodes_by_id[nid].approx_position else 0.0)
+    )
+    left_side_set = set(left_side_nodes)
+    right_side_set = set(right_side_nodes)
 
     # 2. Dynamic Node Definitions
     tikz_nodes = []
@@ -293,20 +426,21 @@ def build_dynamic_tikz_from_structure(
         pos = "" if i == 0 else f", below={vertical_sep}cm of {spine[i-1]}"
         tikz_nodes.append(f"  \\node[{style}{pos}] ({nid}) {{{label}}};")
 
-    placed_side_parents = {}
-    for nid in side_nodes:
-        n = nodes_by_id[nid]
-        style = get_shape_style(n.type)
-        label = escape_latex_text(n.label)
-        parents = adj_in.get(nid, [])
-        parent_id = parents[0] if parents else spine[-1]
-        
-        if parent_id in placed_side_parents:
-            prev_side_id = placed_side_parents[parent_id]
-            tikz_nodes.append(f"  \\node[{style}, below={vertical_sep}cm of {prev_side_id}] ({nid}) {{{label}}};")
-        else:
-            tikz_nodes.append(f"  \\node[{style}, right={horizontal_sep}cm of {parent_id}] ({nid}) {{{label}}};")
-        placed_side_parents[parent_id] = nid
+    for direction, group in (("left", left_side_nodes), ("right", right_side_nodes)):
+        placed_side_parents = {}
+        for nid in group:
+            n = nodes_by_id[nid]
+            style = get_shape_style(n.type)
+            label = escape_latex_text(n.label)
+            parents = adj_in.get(nid, [])
+            parent_id = parents[0] if parents else spine[-1]
+
+            if parent_id in placed_side_parents:
+                prev_side_id = placed_side_parents[parent_id]
+                tikz_nodes.append(f"  \\node[{style}, below={vertical_sep}cm of {prev_side_id}] ({nid}) {{{label}}};")
+            else:
+                tikz_nodes.append(f"  \\node[{style}, {direction}={horizontal_sep}cm of {parent_id}] ({nid}) {{{label}}};")
+            placed_side_parents[parent_id] = nid
 
     # 3. Dynamic Edge Wiring & Feedback Loop Routing
     spine_index = {nid: i for i, nid in enumerate(spine)}
@@ -337,20 +471,32 @@ def build_dynamic_tikz_from_structure(
                 lp_lbl = f" node[pos=0.15, above, elabel] {{{escape_latex_text(e.label)}}}" if e.label else ""
                 tikz_edges.append(f"  \\draw[{loop_style}] ({src}.west) -- ++(-1.2cm, 0) |- ({tgt}.west){lp_lbl};")
                 
-        elif src in spine and tgt in side_nodes:
-            # Spine branching to side node
+        elif src in spine and tgt in left_side_set:
+            # Spine branching to left side node
+            tikz_edges.append(f"  \\draw[{flow_style}] ({src}.west) -- ({tgt}.east){lbl_str};")
+
+        elif src in spine and tgt in right_side_set:
+            # Spine branching to right side node
             tikz_edges.append(f"  \\draw[{flow_style}] ({src}.east) -- ({tgt}.west){lbl_str};")
-            
-        elif src in side_nodes and tgt in spine_index:
-            # Side node reconnecting to spine
+
+        elif src in left_side_set and tgt in spine_index:
+            # Left side node reconnecting to spine
             s_parent = adj_in.get(src, [spine[-1]])[0]
             p_idx = spine_index.get(s_parent, len(spine))
             t_idx = spine_index[tgt]
             if t_idx <= p_idx:
-                # Loop back up to ancestor
+                tikz_edges.append(f"  \\draw[{loop_style}] ({src}.north) |- ({tgt}.west){lbl_str};")
+            else:
+                tikz_edges.append(f"  \\draw[{flow_style}] ({src}.south) |- ({tgt}.west){lbl_str};")
+
+        elif src in right_side_set and tgt in spine_index:
+            # Right side node reconnecting to spine
+            s_parent = adj_in.get(src, [spine[-1]])[0]
+            p_idx = spine_index.get(s_parent, len(spine))
+            t_idx = spine_index[tgt]
+            if t_idx <= p_idx:
                 tikz_edges.append(f"  \\draw[{loop_style}] ({src}.north) |- ({tgt}.east){lbl_str};")
             else:
-                # Merge down into spine
                 tikz_edges.append(f"  \\draw[{flow_style}] ({src}.south) |- ({tgt}.east){lbl_str};")
                 
         else:
@@ -380,6 +526,7 @@ def build_dynamic_tikz_from_structure(
       minimum width=2.5cm, minimum height=0.95cm,
     }},
     terminal/.style={{base, shape=rounded rectangle, draw=otteal!70!black, fill=otteal!16}},
+    circle/.style={{base, shape=circle, minimum width=1.0cm, minimum height=1.0cm, inner sep=2pt, draw=otteal!70!black, fill=otteal!16}},
     process/.style={{base, rounded corners=3pt, draw=otblue!70!black, fill=otblue!16}},
     io/.style={{base, shape=trapezium, trapezium left angle=70, trapezium right angle=110,
       draw=otblue!70!black, fill=otblue!16, inner sep=4pt}},

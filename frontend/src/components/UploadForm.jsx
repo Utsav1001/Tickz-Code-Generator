@@ -7,8 +7,8 @@ export function UploadForm({
   onUpload,
   isUploading,
   uploadError,
-  derulingEnabled,
-  setDerulingEnabled,
+  derulingMode,
+  setDerulingMode,
 }) {
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef(null);
@@ -107,29 +107,30 @@ export function UploadForm({
                   <span>Browse File</span>
                 </button>
 
-                {/* Restyled Clean OpenCV Deruling Switch */}
+                {/* 3-way OpenCV Deruling Mode Toggle: Auto / On / Off */}
                 <div
-                  className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-md bg-slate-100 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 transition-colors hover:border-slate-300 dark:hover:border-slate-700 select-none cursor-pointer"
-                  onClick={() => setDerulingEnabled(!derulingEnabled)}
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-slate-100 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 select-none"
+                  onClick={(e) => e.stopPropagation()}
                 >
-                  <div className="relative inline-flex items-center cursor-pointer">
-                    <input
-                      type="checkbox"
-                      className="sr-only"
-                      checked={derulingEnabled}
-                      onChange={(e) => setDerulingEnabled(e.target.checked)}
-                    />
-                    <div className={`w-7 h-4 rounded-full transition-colors duration-200 ease-in-out relative ${
-                      derulingEnabled ? 'bg-sky-500' : 'bg-slate-400 dark:bg-slate-700'
-                    }`}>
-                      <div className={`w-3 h-3 rounded-full bg-white transition-transform duration-200 ease-in-out absolute top-0.5 left-0.5 shadow-sm ${
-                        derulingEnabled ? 'translate-x-3' : 'translate-x-0'
-                      }`} />
-                    </div>
-                  </div>
-                  <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300">
-                    Auto-Remove Notebook Ruling Lines (OpenCV)
+                  <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                    Ruling Removal:
                   </span>
+                  <div className="inline-flex rounded bg-slate-200 dark:bg-slate-800 p-0.5">
+                    {['auto', 'on', 'off'].map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setDerulingMode(mode)}
+                        className={`px-2 py-0.5 rounded text-[11px] font-mono capitalize transition-colors ${
+                          derulingMode === mode
+                            ? 'bg-sky-500 text-white shadow-sm'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        {mode}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>

@@ -79,8 +79,9 @@ def _render_2d_block_diagram_svg(struct: DiagramStructure) -> str:
         return [html.escape(l) for l in (wrapped or [s])]
 
     if has_all_bboxes:
-        total_w, total_h = 980, 680
-        pad = 36
+        total_w = 1180 if len(struct.nodes) >= 12 else 980
+        total_h = 720 if len(struct.nodes) >= 12 else 680
+        pad = 40
         usable_w = total_w - 2 * pad
         usable_h = total_h - 2 * pad
         y_vals = sorted([n.bbox.y for n in struct.nodes])
@@ -90,12 +91,16 @@ def _render_2d_block_diagram_svg(struct: DiagramStructure) -> str:
             b = n.bbox
             cx = pad + b.x * usable_w
             cy = pad + b.y * usable_h
-            bw = max(34.0, min(280.0, b.w * usable_w))
-            bh = max(34.0, min(280.0, b.h * usable_h))
+            lines = _clean_svg_block_label((n.label or nid).strip())
+            max_chars = max((len(l) for l in lines), default=1)
+            min_text_w = (max_chars * 6.8 + 16.0) if n.size_class != "small" else 28.0
+            min_text_h = (len(lines) * 14.5 + 14.0) if n.size_class != "small" else 28.0
+            bw = max(min_text_w, min(280.0, b.w * usable_w))
+            bh = max(min_text_h, min(280.0, b.h * usable_h))
             row = _nearest_cluster_idx(b.y, y_rows) if y_rows else 0
             box_info[nid] = {
                 "node": n,
-                "lines": _clean_svg_block_label((n.label or nid).strip()),
+                "lines": lines,
                 "bw": bw,
                 "bh": bh,
                 "cx": cx,
@@ -114,7 +119,7 @@ def _render_2d_block_diagram_svg(struct: DiagramStructure) -> str:
                     ox = (a["bw"] + b_box["bw"]) / 2.0 + 14.0 - abs(dx)
                     oy = (a["bh"] + b_box["bh"]) / 2.0 + 14.0 - abs(dy)
                     if ox > 0 and oy > 0:
-                        if oy <= ox:
+                        if a["row"] != b_box["row"] and oy <= ox:
                             shift = oy / 2.0
                             if dy >= 0:
                                 a["cy"] -= shift
@@ -212,6 +217,7 @@ def _render_2d_block_diagram_svg(struct: DiagramStructure) -> str:
 
     edge_elements = []
     label_elements = []
+    placed_label_boxes: List[Tuple[float, float, float, float]] = []
     for src, tgt, edge_lbl, is_bidir in _resolve_bidirectional_edges(struct.edges):
         if src not in box_info or tgt not in box_info:
             continue
@@ -261,6 +267,21 @@ def _render_2d_block_diagram_svg(struct: DiagramStructure) -> str:
         if edge_lbl:
             lbl = html.escape(edge_lbl)
             pill_w = max(36, len(lbl) * 6.5 + 10)
+            # Nudge edge label away from any node box or previously placed label
+            for _ in range(6):
+                hit_node = any(
+                    abs(lx - b["cx"]) < (pill_w + b["bw"]) / 2.0 + 2.0
+                    and abs(ly - b["cy"]) < (15.0 + b["bh"]) / 2.0 + 2.0
+                    for b in box_info.values()
+                )
+                hit_lbl = any(
+                    abs(lx - px) < (pill_w + pw) / 2.0 + 2.0 and abs(ly - py) < 16.0
+                    for px, py, pw, _ in placed_label_boxes
+                )
+                if not hit_node and not hit_lbl:
+                    break
+                ly -= 16.0
+            placed_label_boxes.append((lx, ly, pill_w, 15.0))
             label_elements.append(
                 f'  <rect x="{lx - pill_w/2:.1f}" y="{ly - 10:.1f}" width="{pill_w:.1f}" height="15" rx="3" fill="#ffffff" fill-opacity="0.92" />'
             )
@@ -278,7 +299,9 @@ def _render_2d_block_diagram_svg(struct: DiagramStructure) -> str:
     for nid, info in box_info.items():
         x, y, bw, bh = info["cx"], info["cy"], info["bw"], info["bh"]
         lines = info["lines"]
-        fill_col, stroke_col = row_colors[info["row"] % len(row_colors)]
+        is_small = getattr(info["node"], "size_class", None) == "small"
+        fill_col = "#f1f5f9" if is_small else "#f8fafc"
+        stroke_col = "#475569"
 
         if len(lines) == 1:
             text_svg = f'<text x="{x:.1f}" y="{y + 4:.1f}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#0f172a">{lines[0]}</text>'
@@ -309,6 +332,151 @@ def _render_2d_block_diagram_svg(struct: DiagramStructure) -> str:
 </svg>"""
 
 
+def _render_multi_column_flowchart_svg(struct: DiagramStructure) -> str:
+    """
+    2D layered SVG renderer for multi-branch / multi-column flowcharts
+    (e.g. 3-way decision fan-outs and cross-connected DAGs).
+    """
+    nodes_by_id = {str(n.id): n for n in struct.nodes}
+    xs = [float(n.approx_position.x) for n in struct.nodes if n.approx_position]
+    ys = [float(n.approx_position.y) for n in struct.nodes if n.approx_position]
+    min_x, max_x = (min(xs), max(xs)) if xs else (0.0, 1000.0)
+    min_y, max_y = (min(ys), max(ys)) if ys else (0.0, 1000.0)
+    span_x = max(1.0, max_x - min_x)
+    span_y = max(1.0, max_y - min_y)
+
+    svg_w, svg_h = 880, 680
+    pad_x, pad_y = 115, 65
+    usable_w = svg_w - 2 * pad_x
+    usable_h = svg_h - 2 * pad_y
+
+    raw_ys = [
+        pad_y + ((float(n.approx_position.y) - min_y) / span_y) * usable_h
+        if n.approx_position else svg_h / 2.0
+        for n in struct.nodes
+    ]
+    y_rows = _cluster_coords_1d(raw_ys, tolerance=42.0)
+
+    coords: dict[str, tuple[int, int]] = {}
+    for n in struct.nodes:
+        nid = str(n.id)
+        nx = (float(n.approx_position.x) - min_x) / span_x if n.approx_position else 0.5
+        ny = (float(n.approx_position.y) - min_y) / span_y if n.approx_position else 0.5
+        x_px = int(round(pad_x + nx * usable_w))
+        y_raw = pad_y + ny * usable_h
+        y_px = int(round(min(y_rows, key=lambda c: abs(c - y_raw)))) if y_rows else int(round(y_raw))
+        coords[nid] = (x_px, y_px)
+
+    bw, bh = 160, 44
+
+    svg_defs = """  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#5A5A5A" />
+    </marker>
+    <marker id="loop-arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#CC79A7" />
+    </marker>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.06"/>
+    </filter>
+  </defs>"""
+
+    edge_elements = []
+    for e in struct.edges:
+        src, tgt = str(e.from_id), str(e.to_id)
+        if src not in coords or tgt not in coords:
+            continue
+        sx, sy = coords[src]
+        tx, ty = coords[tgt]
+        lbl = html.escape((e.label or "").strip())
+
+        if ty > sy + 20:
+            # Downward flow
+            x1, y1 = sx, sy + bh // 2
+            x2, y2 = tx, ty - bh // 2
+            edge_elements.append(
+                f'  <line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="#5A5A5A" stroke-width="1.8" marker-end="url(#arrow)" />'
+            )
+            mx, my = (x1 + x2) // 2, (y1 + y2) // 2
+        elif ty < sy - 20:
+            # Upward feedback loop
+            x1, y1 = sx + bw // 2, sy
+            x2, y2 = tx + bw // 2, ty
+            cx = max(x1, x2) + 55
+            path_d = f"M {x1} {y1} Q {cx} {(y1 + y2)//2} {x2} {y2}"
+            edge_elements.append(
+                f'  <path d="{path_d}" fill="none" stroke="#CC79A7" stroke-width="1.8" marker-end="url(#loop-arrow)" />'
+            )
+            mx, my = cx - 10, (y1 + y2) // 2
+        else:
+            # Horizontal
+            if tx >= sx:
+                x1, y1, x2, y2 = sx + bw // 2, sy, tx - bw // 2, ty
+            else:
+                x1, y1, x2, y2 = sx - bw // 2, sy, tx + bw // 2, ty
+            edge_elements.append(
+                f'  <line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="#5A5A5A" stroke-width="1.8" marker-end="url(#arrow)" />'
+            )
+            mx, my = (x1 + x2) // 2, (y1 + y2) // 2 - 8
+
+        if lbl:
+            lw = max(36, len(lbl) * 7 + 12)
+            edge_elements.append(
+                f'  <rect x="{mx - lw//2}" y="{my - 10}" width="{lw}" height="18" rx="4" fill="#ffffff" fill-opacity="0.92" />'
+            )
+            edge_elements.append(
+                f'  <text x="{mx}" y="{my + 3}" text-anchor="middle" font-size="11" fill="#475569" font-weight="600">{lbl}</text>'
+            )
+
+    node_elements = []
+    for nid, (x, y) in coords.items():
+        n = nodes_by_id[nid]
+        ntype = (n.type or "process").lower()
+        lines = [html.escape(l.strip()) for l in (n.label or "").splitlines() if l.strip()] or [""]
+        if len(lines) == 1:
+            text_svg = f'<text x="{x}" y="{y + 4}" text-anchor="middle" font-size="12" font-weight="500">{lines[0]}</text>'
+        else:
+            start_y = y - (len(lines) - 1) * 7
+            tspans = "\n".join(f'    <tspan x="{x}" dy="{14 if i > 0 else 0}">{line}</tspan>' for i, line in enumerate(lines))
+            text_svg = f'<text x="{x}" y="{start_y}" text-anchor="middle" font-size="11" font-weight="500">\n{tspans}\n  </text>'
+
+        if ntype in ["start", "end", "terminal"]:
+            node_elements.append(
+                f'  <rect x="{x - bw//2}" y="{y - bh//2}" width="{bw}" height="{bh}" rx="20" ry="20" fill="#e8f6f2" stroke="#009E73" stroke-width="1.8" filter="url(#shadow)"/>\n  {text_svg}'
+            )
+        elif ntype in ["circle", "disc", "dot"]:
+            r = 22
+            node_elements.append(
+                f'  <circle cx="{x}" cy="{y}" r="{r}" fill="#e8f6f2" stroke="#009E73" stroke-width="1.8" filter="url(#shadow)"/>\n  {text_svg}'
+            )
+        elif ntype in ["decision", "condition", "diamond", "rhombus"]:
+            dw, dh = 76, 40
+            pts = f"{x},{y - dh} {x + dw},{y} {x},{y + dh} {x - dw},{y}"
+            node_elements.append(
+                f'  <polygon points="{pts}" fill="#fdf5e6" stroke="#E69F00" stroke-width="2" filter="url(#shadow)"/>\n  {text_svg}'
+            )
+        elif ntype in ["io", "input", "output", "parallelogram"]:
+            slant = 12
+            pts = f"{x - bw//2 + slant},{y - bh//2} {x + bw//2 + slant},{y - bh//2} {x + bw//2 - slant},{y + bh//2} {x - bw//2 - slant},{y + bh//2}"
+            node_elements.append(
+                f'  <polygon points="{pts}" fill="#e6f1f8" stroke="#0072B2" stroke-width="1.8" filter="url(#shadow)"/>\n  {text_svg}'
+            )
+        else:
+            node_elements.append(
+                f'  <rect x="{x - bw//2}" y="{y - bh//2}" width="{bw}" height="{bh}" rx="6" ry="6" fill="#e6f1f8" stroke="#0072B2" stroke-width="1.8" filter="url(#shadow)"/>\n  {text_svg}'
+            )
+
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {svg_w} {svg_h}" width="100%" height="100%" style="background:#ffffff; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+{svg_defs}
+
+  <!-- Edge Connections -->
+{chr(10).join(edge_elements)}
+
+  <!-- Graph Nodes -->
+{chr(10).join(node_elements)}
+</svg>"""
+
+
 def generate_vector_svg_from_structure(
     struct: DiagramStructure,
     width: int = 600,
@@ -326,10 +494,12 @@ def generate_vector_svg_from_structure(
     if not struct.nodes:
         return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} 200"><text x="20" y="40">Empty diagram</text></svg>'
 
-    # Dispatch multi-column 2D block diagrams to dedicated 2D layout renderer
+    # Dispatch multi-column 2D diagrams
     pos_xs = [n.approx_position.x for n in struct.nodes if n.approx_position]
-    if len(_cluster_coords_1d(pos_xs, tolerance=55.0)) >= 3:
+    if struct.diagram_type == "block_diagram" and len(_cluster_coords_1d(pos_xs, tolerance=55.0)) >= 3:
         return _render_2d_block_diagram_svg(struct)
+    if struct.diagram_type != "block_diagram" and len(_cluster_coords_1d(pos_xs, tolerance=90.0)) >= 3:
+        return _render_multi_column_flowchart_svg(struct)
 
     nodes_by_id = {str(n.id): n for n in struct.nodes}
     adj_out = {str(n.id): [] for n in struct.nodes}
@@ -349,12 +519,15 @@ def generate_vector_svg_from_structure(
     x_base = positions[0].x if positions else 300.0
 
     spine_candidates = []
-    side_candidates = []
+    left_side_candidates = []
+    right_side_candidates = []
 
     for n in struct.nodes:
         nid = str(n.id)
         if n.approx_position and (n.approx_position.x - x_base > 100):
-            side_candidates.append(nid)
+            right_side_candidates.append(nid)
+        elif n.approx_position and (x_base - n.approx_position.x > 100):
+            left_side_candidates.append(nid)
         else:
             spine_candidates.append(nid)
 
@@ -365,33 +538,43 @@ def generate_vector_svg_from_structure(
     )
 
     # Sort side nodes by Y coordinate
-    side_nodes = sorted(
-        side_candidates,
+    left_side_nodes = sorted(
+        left_side_candidates,
         key=lambda nid: (nodes_by_id[nid].approx_position.y if nodes_by_id[nid].approx_position else 0.0)
     )
+    right_side_nodes = sorted(
+        right_side_candidates,
+        key=lambda nid: (nodes_by_id[nid].approx_position.y if nodes_by_id[nid].approx_position else 0.0)
+    )
+    left_side_set = set(left_side_nodes)
+    right_side_set = set(right_side_nodes)
 
     # 2. Layout coordinates calculation
-    cx = 240
     bw = 180
     bh = 50
     v_gap = 105
+    cx = 340 if left_side_nodes else 240
+    if left_side_nodes and right_side_nodes:
+        width = max(width, 720)
+    elif left_side_nodes:
+        width = max(width, 580)
 
     coords = {}
     for i, nid in enumerate(spine):
         coords[nid] = (cx, 60 + i * v_gap)
 
-    x_side = 470
-    placed_side_parents = {}
-    for nid in side_nodes:
-        parents = adj_in.get(nid, [])
-        parent_id = parents[0] if parents else spine[-1]
-        if parent_id in placed_side_parents:
-            prev_y = coords[placed_side_parents[parent_id]][1]
-            coords[nid] = (x_side, prev_y + v_gap)
-        else:
-            parent_y = coords.get(parent_id, (cx, 60))[1]
-            coords[nid] = (x_side, parent_y)
-        placed_side_parents[parent_id] = nid
+    for x_side, group in ((cx - 230, left_side_nodes), (cx + 230, right_side_nodes)):
+        placed_side_parents = {}
+        for nid in group:
+            parents = adj_in.get(nid, [])
+            parent_id = parents[0] if parents else spine[-1]
+            if parent_id in placed_side_parents:
+                prev_y = coords[placed_side_parents[parent_id]][1]
+                coords[nid] = (x_side, prev_y + v_gap)
+            else:
+                parent_y = coords.get(parent_id, (cx, 60))[1]
+                coords[nid] = (x_side, parent_y)
+            placed_side_parents[parent_id] = nid
 
     total_height = max(min_height, max((y for _, y in coords.values()), default=400) + 90)
 
@@ -447,14 +630,34 @@ def generate_vector_svg_from_structure(
                 if lbl:
                     edge_elements.append(f'  <text x="{lx + 6}" y="{ty - 8}" font-size="12" fill="#7a2a5e" font-weight="600">{lbl}</text>')
 
-        elif src in spine and tgt in side_nodes:
-            # Lateral branch to side node
+        elif src in spine and tgt in left_side_set:
+            # Lateral branch to left side node
+            edge_elements.append(f'  <line x1="{sx - bw//2}" y1="{sy}" x2="{tx + bw//2}" y2="{ty}" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
+            if lbl:
+                edge_elements.append(f'  <text x="{sx - bw//2 - 28}" y="{sy - 8}" font-size="12" fill="#5A5A5A" font-weight="600">{lbl}</text>')
+
+        elif src in spine and tgt in right_side_set:
+            # Lateral branch to right side node
             edge_elements.append(f'  <line x1="{sx + bw//2}" y1="{sy}" x2="{tx - bw//2}" y2="{ty}" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
             if lbl:
                 edge_elements.append(f'  <text x="{sx + bw//2 + 18}" y="{sy - 8}" font-size="12" fill="#5A5A5A" font-weight="600">{lbl}</text>')
 
-        elif src in side_nodes and tgt in spine_index:
-            # Side node connecting back to spine
+        elif src in left_side_set and tgt in spine_index:
+            # Left side node connecting back to spine
+            s_parent = adj_in.get(src, [spine[-1]])[0]
+            p_idx = spine_index.get(s_parent, len(spine))
+            t_idx = spine_index[tgt]
+            if t_idx <= p_idx:
+                path_d = f"M {sx} {sy - bh//2} L {sx} {ty} L {tx - bw//2} {ty}"
+                edge_elements.append(f'  <path d="{path_d}" fill="none" stroke="#CC79A7" stroke-width="2" marker-end="url(#loop-arrow)" />')
+            else:
+                path_d = f"M {sx} {sy + bh//2} L {sx} {ty} L {tx - bw//2} {ty}"
+                edge_elements.append(f'  <path d="{path_d}" fill="none" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
+            if lbl:
+                edge_elements.append(f'  <text x="{sx + 10}" y="{ty - 8}" font-size="12" fill="#7a2a5e" font-weight="600">{lbl}</text>')
+
+        elif src in right_side_set and tgt in spine_index:
+            # Right side node connecting back to spine
             s_parent = adj_in.get(src, [spine[-1]])[0]
             p_idx = spine_index.get(s_parent, len(spine))
             t_idx = spine_index[tgt]
@@ -491,6 +694,12 @@ def generate_vector_svg_from_structure(
         if ntype in ["start", "end", "terminal"]:
             node_elements.append(
                 f'  <rect x="{x - bw//2}" y="{y - bh//2}" width="{bw}" height="{bh}" rx="23" ry="23" fill="#e8f6f2" stroke="#009E73" stroke-width="1.8" filter="url(#shadow)"/>\n'
+                f'  {text_svg}'
+            )
+        elif ntype in ["circle", "disc", "dot"]:
+            r = max(22, min(bw, bh) // 2)
+            node_elements.append(
+                f'  <circle cx="{x}" cy="{y}" r="{r}" fill="#e8f6f2" stroke="#009E73" stroke-width="1.8" filter="url(#shadow)"/>\n'
                 f'  {text_svg}'
             )
         elif ntype in ["decision", "condition", "diamond", "rhombus"]:
@@ -693,6 +902,8 @@ def format_svg_math_text(text: str) -> str:
 
     # Clean standard LaTeX commands
     s = re.sub(r"\\text\{([^}]*)\}", r"\1", s)
+    s = re.sub(r"\\frac\{([^}]*)\}\{([^}]*)\}", r"\1/\2", s)
+    s = s.replace(r"\pi", "π").replace(r"\theta", "θ").replace(r"\alpha", "α").replace(r"\beta", "β").replace(r"\infty", "∞")
     s = s.replace(r"\sin", "sin").replace(r"\cos", "cos").replace(r"\tan", "tan")
     s = s.replace(r"\exp", "exp").replace(r"\ln", "ln").replace(r"\log", "log")
     s = s.replace(r"\cdot", "·").replace(r"\times", "×")
@@ -801,7 +1012,31 @@ def generate_vector_svg_from_plot_spec(spec: Any, width: int = 680, height: int 
             curr += step
         return ticks
 
-    x_ticks = calc_ticks(x_min, x_max, 7)
+    # Detect pi-based trig domain so X-axis ticks show π/2, π, 3π/2, 2π instead of 1, 2, 3...
+    has_pi_points = any("pi" in (pt.label or "").lower() or "π" in (pt.label or "") for pt in spec.marked_points)
+    has_trig_curve = any(any(fn in (c.expression or "").lower() for fn in ("sin", "cos", "tan")) for c in spec.curves)
+    pi_bound = any(abs(abs(bound) - m * math.pi) < 0.25 for bound in (x_min, x_max) for m in (0.5, 1.0, 1.5, 2.0, 3.0, 4.0))
+    use_pi_ticks = has_pi_points or (has_trig_curve and pi_bound)
+
+    if use_pi_ticks:
+        half_pi = math.pi / 2.0
+        k_start = math.ceil((x_min - 0.02) / half_pi)
+        k_end = math.floor((x_max + 0.02) / half_pi)
+        x_ticks_labeled = []
+        for k in range(k_start, k_end + 1):
+            val = k * half_pi
+            if k == 0:
+                lbl_t = "0"
+            elif k % 2 == 0:
+                m = k // 2
+                lbl_t = "π" if m == 1 else ("-π" if m == -1 else f"{m}π")
+            else:
+                lbl_t = "π/2" if k == 1 else ("-π/2" if k == -1 else f"{k}π/2")
+            x_ticks_labeled.append((val, lbl_t))
+        x_ticks = [v for v, _ in x_ticks_labeled]
+    else:
+        x_ticks = calc_ticks(x_min, x_max, 7)
+        x_ticks_labeled = [(xt, f"{xt:g}") for xt in x_ticks]
     y_ticks = calc_ticks(y_min, y_max, 7)
 
     grid_elements = []
@@ -840,12 +1075,12 @@ def generate_vector_svg_from_plot_spec(spec: Any, width: int = 680, height: int 
 
     # Tick marks and numbers
     tick_elements = []
-    for xt in x_ticks:
+    for xt, xt_lbl in x_ticks_labeled:
         if abs(xt) < 1e-9 and (y_min <= 0 <= y_max):
             continue
         sx = to_svg_x(xt)
         tick_elements.append(f'  <line x1="{sx:.1f}" y1="{axis_y_pos - 3:.1f}" x2="{sx:.1f}" y2="{axis_y_pos + 3:.1f}" stroke="#334155" stroke-width="1.2" />')
-        tick_elements.append(f'  <text x="{sx:.1f}" y="{axis_y_pos + 16:.1f}" text-anchor="middle" font-size="11" fill="#475569" font-family="monospace">{xt:g}</text>')
+        tick_elements.append(f'  <text x="{sx:.1f}" y="{axis_y_pos + 16:.1f}" text-anchor="middle" font-size="11" fill="#475569" font-family="monospace">{xt_lbl}</text>')
 
     for yt in y_ticks:
         if abs(yt) < 1e-9 and (x_min <= 0 <= x_max):
@@ -922,13 +1157,18 @@ def generate_vector_svg_from_plot_spec(spec: Any, width: int = 680, height: int 
                 marked_elements.append(f'  <circle cx="{sx:.1f}" cy="{sy:.1f}" r="3.5" fill="{pt_col}" stroke="#ffffff" stroke-width="1.2" />')
                 if pt.label:
                     lbl_clean = format_svg_math_text(pt.label)
-                    pos = (pt.pos or "above right").lower()
-                    dx, dy, anchor = 8, -6, "start"
-                    if "left" in pos:
-                        dx, anchor = -8, "end"
-                    if "below" in pos:
-                        dy = 14
-                    marked_elements.append(f'  <text x="{sx + dx:.1f}" y="{sy + dy:.1f}" text-anchor="{anchor}" font-size="11" font-weight="600" fill="#0f172a">{lbl_clean}</text>')
+                    is_dup_xtick = (
+                        abs(pt.y) <= 0.05 * max(1e-6, y_max - y_min)
+                        and any(abs(pt.x - xt) <= 0.15 and lbl_clean == xt_lbl for xt, xt_lbl in x_ticks_labeled)
+                    )
+                    if not is_dup_xtick:
+                        pos = (pt.pos or "above right").lower()
+                        dx, dy, anchor = 8, -6, "start"
+                        if "left" in pos:
+                            dx, anchor = -8, "end"
+                        if "below" in pos:
+                            dy = 14
+                        marked_elements.append(f'  <text x="{sx + dx:.1f}" y="{sy + dy:.1f}" text-anchor="{anchor}" font-size="11" font-weight="600" fill="#0f172a">{lbl_clean}</text>')
 
     # Legend box (honor legend_pos: north east | north west | south east | south west)
     legend_elements = []

@@ -18,7 +18,7 @@ export function App() {
   });
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState(null);
-  const [derulingEnabled, setDerulingEnabled] = useState(true);
+  const [derulingMode, setDerulingMode] = useState('auto');
   const [toasts, setToasts] = useState([]);
 
   // Toast Notification System
@@ -75,7 +75,7 @@ export function App() {
 
     try {
       // 1. Upload & Preprocess & Extract Structure (tracks: upload, preprocess, vlm_extract)
-      const uploadRes = await fetch(`/upload?job_id=${clientJobId}&deruling=${derulingEnabled}&extract=true`, {
+      const uploadRes = await fetch(`/upload?job_id=${clientJobId}&deruling_mode=${derulingMode}&extract=true`, {
         method: 'POST',
         body: formData,
       });
@@ -191,8 +191,8 @@ export function App() {
               onUpload={handleFileUpload}
               isUploading={isUploading}
               uploadError={uploadError}
-              derulingEnabled={derulingEnabled}
-              setDerulingEnabled={setDerulingEnabled}
+              derulingMode={derulingMode}
+              setDerulingMode={setDerulingMode}
             />
           </BlurFade>
         ) : (

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Optional
 from fastapi import APIRouter, UploadFile, File, Query, HTTPException
 from ..config import settings
-from ..processing.preprocess import clean_image
+from ..processing.preprocess import clean_image, prepare_vlm_image
 from ..services.vlm_extract import extract_structure
 from ..services.storage_client import save_job_file
 from ..services.job_stages import create_initial_stages, update_job_stage
@@ -20,6 +20,7 @@ async def upload_sketch(
     file: UploadFile = File(...),
     deruling: bool = Query(True, description="Enable notebook line removal"),
     enable_deruling: bool = Query(None, description="Alias for deruling flag"),
+    deruling_mode: str = Query("auto", description="Ruling removal mode: auto, on, or off"),
     extract: bool = Query(True, description="Run VLM structure extraction after preprocessing"),
     job_id: Optional[str] = Query(None, description="Optional client-assigned job ID for tracking")
 ):
@@ -73,7 +74,13 @@ async def upload_sketch(
     stages["preprocess"]["detail"] = "Running OpenCV deskewing and line removal..."
     update_job_stage(job_id, "preprocess", "active", stages["preprocess"]["detail"])
     try:
-        cleaned_img = clean_image(original_path, enable_deruling=use_deruling)
+        normalized_mode = deruling_mode.lower() if deruling_mode else "auto"
+        if normalized_mode not in ("auto", "on", "off"):
+            normalized_mode = "auto"
+        if not use_deruling:
+            normalized_mode = "off"
+
+        cleaned_img = clean_image(original_path, enable_deruling=use_deruling, deruling_mode=normalized_mode)
         is_success, buffer = cv2.imencode(".png", cleaned_img)
         if not is_success:
             raise ValueError("Failed to encode cleaned image as PNG.")
@@ -82,8 +89,18 @@ async def upload_sketch(
             f.write(cleaned_bytes)
         # Sync cleaned image to Supabase Storage
         save_job_file(job_id, "cleaned.png", cleaned_bytes, content_type="image/png")
+
+        vlm_input_path = cleaned_path.parent / "vlm_input.png"
+        vlm_img = prepare_vlm_image(original_path)
+        ok_vlm, vlm_buf = cv2.imencode(".png", vlm_img)
+        if ok_vlm:
+            with open(vlm_input_path, "wb") as f:
+                f.write(vlm_buf.tobytes())
+        else:
+            vlm_input_path = cleaned_path
+
         stages["preprocess"]["status"] = "completed"
-        stages["preprocess"]["detail"] = f"OpenCV deruling applied ({cleaned_img.shape[1]}x{cleaned_img.shape[0]}px)"
+        stages["preprocess"]["detail"] = f"OpenCV deruling ({normalized_mode}) applied ({cleaned_img.shape[1]}x{cleaned_img.shape[0]}px)"
         update_job_stage(job_id, "preprocess", "completed", stages["preprocess"]["detail"])
     except Exception as e:
         stages["preprocess"]["status"] = "failed"
@@ -101,7 +118,11 @@ async def upload_sketch(
         stages["vlm_extract"]["detail"] = "Extracting diagram graph via Groq Qwen 3.8-27b VLM..."
         update_job_stage(job_id, "vlm_extract", "active", stages["vlm_extract"]["detail"])
         try:
-            diagram_struct, extraction_retries, note = extract_structure(cleaned_path, original_filename=file.filename)
+            diagram_struct, extraction_retries, note = extract_structure(
+                vlm_input_path,
+                original_filename=file.filename,
+                contour_image_path=cleaned_path,
+            )
             structure_data = diagram_struct.model_dump()
             with open(structure_path, "w", encoding="utf-8") as f:
                 json.dump(structure_data, f, indent=2)

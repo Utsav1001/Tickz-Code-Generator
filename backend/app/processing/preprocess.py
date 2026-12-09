@@ -179,7 +179,8 @@ def is_clean_digital_diagram(gray_image: np.ndarray) -> bool:
 
 def clean_image(
     image_input: Union[str, Path, bytes, np.ndarray],
-    enable_deruling: bool = True
+    enable_deruling: bool = True,
+    deruling_mode: str = "auto"
 ) -> np.ndarray:
     """
     Full preprocessing pipeline:
@@ -210,10 +211,8 @@ def clean_image(
         return deskewed
         
     # 3. Deruling line removal
-    if enable_deruling:
-        deruled = remove_ruling(deskewed, enabled=True)
-    else:
-        deruled = deskewed
+    effective_mode = "off" if not enable_deruling else deruling_mode
+    deruled = remove_ruling(deskewed, enabled=enable_deruling, mode=effective_mode)
         
     # 4. Denoise
     denoised = denoise_image(deruled)
@@ -225,3 +224,37 @@ def clean_image(
     cleaned = normalize_background(contrast_norm)
     
     return cleaned
+
+
+def prepare_vlm_image(
+    image_input: Union[str, Path, bytes, np.ndarray],
+    max_dim: int = 1024
+) -> np.ndarray:
+    """
+    Prepare a clean, minimally-processed image for VLM extraction:
+    resized to at most `max_dim` on the longest side, with mild contrast
+    enhancement only (preserving color and fine details like thin connectors).
+    """
+    raw = load_image(image_input)
+    h, w = raw.shape[:2]
+    longest = max(h, w)
+    if longest > max_dim:
+        scale = max_dim / float(longest)
+        new_w = max(1, int(round(w * scale)))
+        new_h = max(1, int(round(h * scale)))
+        interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
+        resized = cv2.resize(raw, (new_w, new_h), interpolation=interp)
+    else:
+        resized = raw.copy()
+
+    # Mild contrast enhancement (LAB L-channel CLAHE with low clipLimit)
+    if len(resized.shape) == 3 and resized.shape[2] == 3:
+        lab = cv2.cvtColor(resized, cv2.COLOR_BGR2LAB)
+        l_chan, a_chan, b_chan = cv2.split(lab)
+        clahe = cv2.createCLAHE(clipLimit=1.2, tileGridSize=(8, 8))
+        l_enhanced = clahe.apply(l_chan)
+        merged = cv2.merge((l_enhanced, a_chan, b_chan))
+        return cv2.cvtColor(merged, cv2.COLOR_LAB2BGR)
+    else:
+        clahe = cv2.createCLAHE(clipLimit=1.2, tileGridSize=(8, 8))
+        return clahe.apply(resized)

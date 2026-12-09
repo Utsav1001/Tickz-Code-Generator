@@ -16,9 +16,9 @@ class BBox(BaseModel):
 
 class Node(BaseModel):
     id: str = Field(..., description="Unique node identifier, e.g., 'start', 'proc1', 'check1', 'end'")
-    type: Literal["start", "end", "process", "decision", "io"] = Field(
+    type: Literal["start", "end", "process", "decision", "io", "circle"] = Field(
         ...,
-        description="Node shape type: 'start' (pill/oval), 'end' (pill/oval), 'process' (rectangle), 'decision' (diamond), 'io' (parallelogram/trapezium)"
+        description="Node shape type: 'start' (pill/oval), 'end' (pill/oval), 'process' (rectangle), 'decision' (diamond), 'io' (parallelogram/trapezium), 'circle' (circle)"
     )
     label: str = Field(..., description="Text content or label inside the node")
     approx_position: Union[ApproxPosition, Tuple[float, float], List[float]] = Field(
