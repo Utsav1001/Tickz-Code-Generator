@@ -297,4 +297,4 @@ No platform-specific PaaS manifests (`vercel.json`, `render.yaml`, `railway.json
 
 **Utsav Vadaliya**
 - GitHub: [github.com/Utsav1001](https://github.com/Utsav1001)
-- LinkedIn: *(https://linkedin.com/in/utsav-vadaliya/)*
+- LinkedIn: *linkedin.com/in/utsav-vadaliya/*
