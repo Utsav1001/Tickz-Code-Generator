@@ -119,49 +119,67 @@ def filter_periodic_ruling_lines(
 def detect_ruled_lines_auto(gray: np.ndarray) -> tuple[bool, list]:
     """
     Auto-detect notebook ruling lines:
-    Requires >= 5 near-horizontal lines, each spanning > 70% of image width,
-    with near-uniform vertical spacing (coefficient of variation < 0.15).
+    Requires >= 5 near-horizontal rows, each spanning > 70% of image width
+    (merging collinear segments on the same row), with near-uniform spacing
+    (coefficient of variation < 0.15).
     """
     h, w = gray.shape[:2]
     detected_lines = find_horizontal_ruling_lines(gray)
-    if not detected_lines:
+    if not detected_lines or w <= 0:
         return False, []
 
-    # Filter to lines spanning > 70% of image width
-    long_lines = []
-    for line in detected_lines:
-        x1, y1, x2, y2 = line
-        if abs(x2 - x1) > 0.70 * w:
-            long_lines.append(line)
-
-    if len(long_lines) < 5:
-        return False, []
-
-    # Cluster nearby y-positions into distinct ruling rows
-    long_lines.sort(key=lambda l: (l[1] + l[3]) / 2.0)
-    row_ys = []
-    current_group = [long_lines[0]]
-    for line in long_lines[1:]:
+    # Cluster all near-horizontal segments into rows by mid_y
+    sorted_lines = sorted(detected_lines, key=lambda l: (l[1] + l[3]) / 2.0)
+    groups: list[list] = [[sorted_lines[0]]]
+    for line in sorted_lines[1:]:
         mid_y = (line[1] + line[3]) / 2.0
-        prev_y = (current_group[-1][1] + current_group[-1][3]) / 2.0
+        prev_y = (groups[-1][-1][1] + groups[-1][-1][3]) / 2.0
         if abs(mid_y - prev_y) < 10:
-            current_group.append(line)
+            groups[-1].append(line)
         else:
-            row_ys.append(float(np.mean([(l[1] + l[3]) / 2.0 for l in current_group])))
-            current_group = [line]
-    row_ys.append(float(np.mean([(l[1] + l[3]) / 2.0 for l in current_group])))
+            groups.append([line])
 
-    if len(row_ys) < 5:
+    # Keep rows whose merged horizontal span exceeds 70% of image width
+    full_rows: list[tuple[float, list]] = []
+    for grp in groups:
+        intervals = sorted((min(l[0], l[2]), max(l[0], l[2])) for l in grp)
+        merged_w = 0.0
+        cur_s, cur_e = intervals[0]
+        for s, e in intervals[1:]:
+            if s <= cur_e + 12:
+                cur_e = max(cur_e, e)
+            else:
+                merged_w += cur_e - cur_s
+                cur_s, cur_e = s, e
+        merged_w += cur_e - cur_s
+        if merged_w > 0.70 * w:
+            row_y = float(np.mean([(l[1] + l[3]) / 2.0 for l in grp]))
+            full_rows.append((row_y, grp))
+
+    if len(full_rows) < 5:
         return False, []
 
+    row_ys = [r[0] for r in full_rows]
     spacings = np.diff(row_ys)
-    mean_spacing = float(np.mean(spacings))
-    if mean_spacing <= 1e-5:
+    # Estimate fundamental line spacing (handles occasional occluded rows at 2x/3x spacing)
+    base_spacing = float(np.percentile(spacings, 25))
+    if base_spacing <= 1e-5:
         return False, []
 
-    cv = float(np.std(spacings) / mean_spacing)
+    # Map each spacing to its per-line equivalent (dividing by nearest integer multiple 1, 2, 3...)
+    unit_spacings = []
+    for sp in spacings:
+        mult = max(1, int(round(sp / base_spacing)))
+        unit_spacings.append(sp / mult)
+
+    mean_unit = float(np.mean(unit_spacings))
+    if mean_unit <= 1e-5:
+        return False, []
+
+    cv = float(np.std(unit_spacings) / mean_unit)
     if cv < 0.15:
-        return True, long_lines
+        ruling_lines = [l for _, grp in full_rows for l in grp]
+        return True, ruling_lines
 
     return False, []
 

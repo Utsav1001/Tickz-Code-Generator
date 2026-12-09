@@ -1,7 +1,16 @@
 import React, { useRef, useState } from 'react';
-import { BorderBeam } from '@/components/ui/border-beam';
 import { BlurFade } from '@/components/ui/blur-fade';
-import { Upload, RefreshCw, FileCode } from 'lucide-react';
+import {
+  Upload,
+  RefreshCw,
+  FileCode,
+  GitBranch,
+  Boxes,
+  LineChart,
+  Layers,
+  ScanLine,
+  Code2,
+} from 'lucide-react';
 
 export function UploadForm({
   onUpload,
@@ -22,28 +31,28 @@ export function UploadForm({
   };
 
   return (
-    <div className="upload-view max-w-4xl mx-auto">
-      {/* Restrained Technical Header */}
-      <BlurFade delay={0.05} duration={0.3}>
-        <div className="hero-section text-center max-w-xl mx-auto mb-6">
-          <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 mb-2">
-            Sketch-to-TikZ Compiler
+    <div className="upload-view max-w-5xl mx-auto py-6 sm:py-10 px-2">
+      {/* Clean SaaS Hero Header */}
+      <BlurFade delay={0.04} duration={0.25}>
+        <div className="hero-section text-center max-w-2xl mx-auto mb-8">
+          <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-slate-900 dark:text-slate-50 mb-3 leading-tight">
+            Convert Diagram Sketches into Clean TikZ
           </h1>
-          <p className="text-slate-500 dark:text-slate-400 text-xs sm:text-sm leading-relaxed">
-            Autonomous pipeline converting hand-drawn flowchart sketches into validated,
-            compilable LaTeX TikZ code with bounded self-correction loops.
+          <p className="text-slate-600 dark:text-slate-400 text-sm sm:text-[15px] leading-relaxed">
+            Upload a notebook sketch, whiteboard photo, or diagram scan to generate
+            editable LaTeX TikZ source and print-ready SVG or PDF exports.
           </p>
         </div>
       </BlurFade>
 
-      {/* Tightened, Functional Dropzone */}
-      <BlurFade delay={0.1} duration={0.3}>
-        <div className="relative max-w-2xl mx-auto">
+      {/* Primary Upload Card */}
+      <BlurFade delay={0.08} duration={0.25}>
+        <div className="relative max-w-3xl mx-auto mb-8">
           <div
-            className={`relative rounded-xl border transition-all duration-200 p-6 sm:p-7 text-center cursor-pointer overflow-hidden backdrop-blur-sm ${
+            className={`relative rounded-xl border transition-all duration-150 p-5 sm:p-7 text-center cursor-pointer ${
               dragOver
-                ? 'border-sky-500 bg-sky-50/50 dark:bg-sky-950/20 shadow-md'
-                : 'border-slate-300 dark:border-slate-800 bg-white dark:bg-slate-900/50 hover:border-slate-400 dark:hover:border-slate-700 shadow-sm dark:shadow-lg'
+                ? 'border-slate-900 dark:border-slate-300 bg-slate-50 dark:bg-slate-900 shadow-md'
+                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700 shadow-sm'
             } ${isUploading ? 'opacity-70 pointer-events-none' : ''}`}
             onDragOver={(e) => {
               e.preventDefault();
@@ -53,15 +62,6 @@ export function UploadForm({
             onDrop={handleDrop}
             onClick={() => fileInputRef.current?.click()}
           >
-            {/* Subtle border beam */}
-            <BorderBeam
-              size={120}
-              duration={12}
-              colorFrom="#0ea5e9"
-              colorTo="#6366f1"
-              borderWidth={1}
-            />
-
             <input
               ref={fileInputRef}
               type="file"
@@ -74,56 +74,54 @@ export function UploadForm({
               }}
             />
 
-            {/* Functional Content Layout */}
-            <div className="flex flex-col items-center justify-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 flex items-center justify-center text-slate-600 dark:text-slate-300 shadow-sm">
+            <div className="rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-950/50 px-4 py-8 sm:py-10 flex flex-col items-center justify-center gap-4">
+              <div className="w-11 h-11 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-center shadow-2xs">
                 {isUploading ? (
-                  <RefreshCw className="w-5 h-5 animate-spin text-sky-500" />
+                  <RefreshCw className="w-5 h-5 animate-spin text-slate-700 dark:text-slate-200" />
                 ) : (
-                  <Upload className="w-5 h-5 text-sky-500" />
+                  <Upload className="w-5 h-5 text-slate-700 dark:text-slate-200" />
                 )}
               </div>
 
-              <div>
-                <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200 mb-0.5">
+              <div className="space-y-1">
+                <h3 className="text-sm sm:text-base font-medium text-slate-900 dark:text-slate-100">
                   {isUploading
-                    ? 'Uploading and processing sketch...'
-                    : 'Drop diagram photograph or click to browse'}
+                    ? 'Uploading and processing diagram...'
+                    : 'Drop your diagram image here, or browse from device'}
                 </h3>
-                <p className="text-[11.5px] text-slate-500 dark:text-slate-400 font-mono">
-                  Accepts PNG, JPG, JPEG, WebP &bull; Phone photos, whiteboard sketches & scans
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Supports PNG, JPG, JPEG, and WebP &bull; Ruled paper, plain paper, whiteboard, or digital exports
                 </p>
               </div>
 
-              {/* Action row with Browse button & Deruling Toggle */}
-              <div className="pt-2 flex flex-wrap items-center justify-center gap-3" onClick={(e) => e.stopPropagation()}>
+              {/* Action row */}
+              <div
+                className="pt-2 flex flex-wrap items-center justify-center gap-3"
+                onClick={(e) => e.stopPropagation()}
+              >
                 <button
                   type="button"
-                  className="px-3.5 py-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-750 text-xs font-medium text-slate-800 dark:text-slate-200 transition-all flex items-center gap-1.5 shadow-sm active:scale-95"
+                  className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-white dark:hover:bg-slate-100 text-white dark:text-slate-900 text-xs font-medium transition-colors flex items-center gap-2 shadow-2xs active:scale-[0.98]"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={isUploading}
                 >
-                  <FileCode className="w-3.5 h-3.5 text-sky-500" />
-                  <span>Browse File</span>
+                  <FileCode className="w-4 h-4" />
+                  <span>Select Image</span>
                 </button>
 
-                {/* 3-way OpenCV Deruling Mode Toggle: Auto / On / Off */}
-                <div
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-slate-100 dark:bg-slate-950/80 border border-slate-200 dark:border-slate-800 text-xs text-slate-700 dark:text-slate-300 select-none"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-300 select-none">
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     Ruling Removal:
                   </span>
-                  <div className="inline-flex rounded bg-slate-200 dark:bg-slate-800 p-0.5">
+                  <div className="inline-flex rounded-md bg-slate-100 dark:bg-slate-800 p-0.5">
                     {['auto', 'on', 'off'].map((mode) => (
                       <button
                         key={mode}
                         type="button"
                         onClick={() => setDerulingMode(mode)}
-                        className={`px-2 py-0.5 rounded text-[11px] font-mono capitalize transition-colors ${
+                        className={`px-2.5 py-0.5 rounded text-[11px] font-medium capitalize transition-colors ${
                           derulingMode === mode
-                            ? 'bg-sky-500 text-white shadow-sm'
+                            ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 shadow-2xs'
                             : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                         }`}
                       >
@@ -140,15 +138,57 @@ export function UploadForm({
 
       {/* Error alert if any */}
       {uploadError && (
-        <BlurFade delay={0.05}>
-          <div className="max-w-2xl mx-auto mt-3 p-3 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-500/40 text-red-700 dark:text-red-200 text-xs flex items-center gap-2 font-mono">
-            <span>⚠️</span>
-            <span>{uploadError}</span>
-          </div>
-        </BlurFade>
+        <div className="max-w-2xl mx-auto mb-6 p-3.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 text-xs font-mono text-center">
+          {uploadError}
+        </div>
       )}
+
+      {/* Supported Diagram Types */}
+      <BlurFade delay={0.12} duration={0.25}>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 max-w-4xl mx-auto mb-7">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs">
+            <div className="flex items-center gap-2.5 mb-1.5">
+              <div className="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-300">
+                <GitBranch className="w-3.5 h-3.5" />
+              </div>
+              <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Flowcharts
+              </h4>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              Terminals, circles, decisions, parallel branches, and loop-back connectors.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs">
+            <div className="flex items-center gap-2.5 mb-1.5">
+              <div className="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-300">
+                <Boxes className="w-3.5 h-3.5" />
+              </div>
+              <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Block &amp; System Diagrams
+              </h4>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              Multi-block architectures, bus routing, bidirectional edges, and math labels.
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-2xs">
+            <div className="flex items-center gap-2.5 mb-1.5">
+              <div className="w-7 h-7 rounded-md bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-700 dark:text-slate-300">
+                <LineChart className="w-3.5 h-3.5" />
+              </div>
+              <h4 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Function Plots
+              </h4>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              Multi-curve graphs, marked points, and symbolic &pi; or fraction axis ticks.
+            </p>
+          </div>
+        </div>
+      </BlurFade>
     </div>
   );
 }
-
-export default UploadForm;

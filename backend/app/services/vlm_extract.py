@@ -905,8 +905,8 @@ def refine_flowchart_circle_nodes(structure: DiagramStructure, image_path: Path)
         if not lbl:
             n.type = "circle"
             continue
-        # Only check HoughCircles for short/single-symbol labels (avoid false positives on wide boxes)
-        if len(lbl) <= 3 and n.approx_position and circles_norm:
+        # Only check HoughCircles for short/single-symbol labels (never flip START/END/STOP text pills)
+        if len(lbl) <= 2 and lbl.lower() not in ("start", "end", "stop") and n.approx_position and circles_norm:
             nx = float(n.approx_position.x) / 1000.0
             ny = float(n.approx_position.y) / 1000.0
             for cx, cy, _ in circles_norm:

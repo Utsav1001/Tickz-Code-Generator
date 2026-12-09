@@ -1,99 +1,116 @@
 # Sketch2TikZ
 
-An autonomous, production-grade compiler translating hand-drawn diagram sketches into verified, accessible LaTeX TikZ code using OpenCV morphological deruling, Groq vision graph extraction, pgvector template retrieval, and TeX Live self-correction loops.
+A diagram-to-code compiler that converts hand-drawn sketches, notebook photographs, and system architecture images into verified, editable LaTeX TikZ (`pgfplots`) code, standalone PDFs, and interactive Vector SVGs.
 
 ---
 
-## Architecture Overview
+## Key Capabilities
 
+- **Flowcharts**: Terminals (`start` / `end`), circular connectors (`circle`), decisions, I/O parallelograms, left/right parallel branches, feedback loops, and multi-column fan-out layouts.
+- **Block & System Diagrams**: Variable-size blocks (`small` operator / `medium` / `large`), neutral Okabe-Ito-inspired styling, orthogonal (`-|` / `|-`) bus routing, bidirectional arrows, math-formatted labels (`$Q$`, `$\cdot$`, `$.^\top$`), and **dense-diagram mode** for 11–24 block architectures.
+- **Function Plots**: Multi-curve equations, marked points, and symbolic $\pi$ / fraction X-axis ticks (`π/2`, `π`, `3π/2`, `2π`) via `pgfplots` and Vector SVG.
+- **Automatic Ruling-Line Removal**: `Auto / On / Off` modes — detects periodic notebook ruling lines (`>= 5` rows, `> 70%` width coverage, `CV < 0.15`) and inpaints them while protecting dark ink, skipping clean/plain diagrams automatically.
+- **Split-Image Pipeline**: Sends a minimally processed color image (`vlm_input.png`, `max_dim=1024`) to the Vision model to preserve thin connectors, while using the cleaned image (`cleaned.png`) for OpenCV contour geometry.
+- **Interactive Workspace**: Dark-first SaaS UI with light theme toggle, Monaco LaTeX editor (`Ctrl+Enter` recompile), zoom/pan Vector SVG preview, and `.tex` / `.pdf` / `.svg` / `.png` exports.
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    A["Upload Image<br/>(PNG / JPG / WebP)"] --> B["OpenCV Preprocess<br/>Deskew + Auto/On/Off Deruling"]
+    B --> C["vlm_input.png<br/>(1024px, mild contrast)"]
+    B --> D["cleaned.png<br/>(CV contours & boxes)"]
+    C --> E["Structure Extraction<br/>(Qwen 3.8-27B Vision)"]
+    D --> E
+    E --> F{"Diagram Type"}
+    F -->|Flowchart| G["Spine / Side-Branch /<br/>Multi-Column TikZ"]
+    F -->|Block Diagram| H["2D BBox & Orthogonal<br/>Bus Router"]
+    F -->|Function Plot| I["pgfplots + Symbolic<br/>π Tick Engine"]
+    G --> J["pgvector Template Match<br/>& TikZ Synthesis"]
+    H --> J
+    I --> J
+    J --> K["TeX Live Compile Loop<br/>(pdflatex + self-repair)"]
+    K --> L["Vector SVG + PDF +<br/>Monaco TikZ Editor"]
 ```
-sketch2tikz/
-├── backend/                       # FastAPI Python 3.11 Backend
+
+### 7-Stage Execution Pipeline
+
+| Stage | Module | Responsibility |
+| :--- | :--- | :--- |
+| 1. **Upload** | [`upload.py`](backend/app/routers/upload.py) | Persists raw sketch and initializes job telemetry. |
+| 2. **Preprocess** | [`preprocess.py`](backend/app/processing/preprocess.py), [`deruling.py`](backend/app/processing/deruling.py) | Hough deskew, automatic periodic ruling-line removal with dark-ink protection, and split `vlm_input.png` / `cleaned.png` generation. |
+| 3. **Extract** | [`vlm_extract.py`](backend/app/services/vlm_extract.py) | Classifies `flowchart` / `block_diagram` / `plot`; runs dense-diagram CV box tagging (`11–24` boxes), circle/edge recovery, schema validation, key rotation, and stage checkpointing (`dense_checkpoint.json`). |
+| 4. **RAG Match** | [`db/`](backend/app/db) | Matches extracted graph structure against parametric OpenTikZ templates via `pgvector`. |
+| 5. **Generate** | [`template_editor.py`](backend/app/services/template_editor.py) | Synthesizes standalone TikZ / `pgfplots` LaTeX source (`generated.tex`). |
+| 6. **Compile** | [`routers/`](backend/app/routers) | Runs `pdflatex` standalone compilation with bounded error-repair retries. |
+| 7. **Deliver** | [`render_svg.py`](backend/app/services/render_svg.py) | Generates crisp Vector SVG previews and `.tex`, `.pdf`, `.svg`, `.png` exports. |
+
+---
+
+## Repository Structure
+
+```text
+Tickz Code/
+├── backend/
 │   ├── app/
-│   │   ├── main.py                # FastAPI entrypoint, middleware, & router registry
-│   │   ├── config.py              # Application settings (Supabase, Groq, storage)
-│   │   ├── routers/               # API endpoints (/upload, /match, /generate, /compile, /jobs)
-│   │   ├── services/              # Pipeline logic (deruling, VLM, RAG, LaTeXmk, stage tracking)
-│   │   ├── schemas/               # Pydantic v2 schemas for diagrams, nodes, and edges
-│   │   └── db/                    # PostgreSQL / pgvector embeddings database client
-│   ├── storage/                   # Local artifact storage (cleaned sketches, .tex, .pdf, .svg)
-│   └── pyproject.toml             # Python dependencies and build config
-├── frontend/                      # Production React 19 + Vite 8 Single-Page Application
+│   │   ├── main.py                # FastAPI entrypoint & router registration
+│   │   ├── config.py              # Settings (Groq keys, Supabase, storage paths)
+│   │   ├── processing/            # OpenCV deskewing, deruling, split-image prep
+│   │   ├── routers/               # /upload, /jobs/{id}/match, /generate, /compile, /recompile
+│   │   ├── schemas/               # Pydantic v2 schemas (DiagramStructure, PlotSpec)
+│   │   ├── services/              # VLM extraction, TikZ synthesis, SVG renderer
+│   │   └── db/                    # PostgreSQL / pgvector client
+│   ├── eval_data/                 # Plain, ruled, and plot evaluation sketches
+│   └── pyproject.toml             # Python dependencies
+├── frontend/
 │   ├── src/
-│   │   ├── components/            # UI components (LivePipelineTracker, ResultView, UploadForm, Toast)
-│   │   ├── hooks/                 # Custom hooks (usePollJob with snappy telemetry)
-│   │   └── App.jsx                # Main application shell & state orchestration
-│   └── package.json               # Frontend dependencies & scripts
-├── docs/                          # Project documentation & presentation deliverables
-│   ├── deliverables/              # Slides (.pptx), progress report (.docx), interview guide
-│   └── scripts/                   # Generator scripts for documentation & slides
-├── compiler/                      # TeX Live / LaTeX compilation container setup
-├── tests/                         # Comprehensive unit & end-to-end integration test suites
-├── vendor/                        # Parametric OpenTikZ templates & metadata catalog
-├── docker-compose.yml             # Local pgvector PostgreSQL container orchestration
-└── README.md                      # Project documentation
+│   │   ├── components/            # UploadForm, ResultView, LoadingAnimation, Toast, ui/
+│   │   ├── hooks/                 # usePollJob telemetry hook
+│   │   ├── App.jsx                # Application shell, modals, theme switcher
+│   │   └── index.css              # Light/dark design tokens (Inter & JetBrains Mono)
+│   └── package.json               # React 19 + Vite 8 + Tailwind CSS + Framer Motion
+├── benchmark_photos/              # Additional benchmark plots, block diagrams & flowcharts
+├── tests/                         # Unit and end-to-end pipeline tests
+├── vendor/                        # Parametric OpenTikZ template catalog
+├── docker-compose.yml             # Local PostgreSQL + pgvector container
+└── README.md
 ```
 
 ---
 
-## 7-Stage Live Execution Pipeline
+## Local Setup
 
-| Stage | Name | Technical Component | Description |
-|:---:|:---|:---|:---|
-| **01** | **Upload** | Binary Ingest | Validates and persists uploaded raw sketch photograph |
-| **02** | **Preprocess** | OpenCV Inpainting | Morphological deskewing and notebook ruling line removal |
-| **03** | **VLM Extract** | Groq Qwen 3.8-27b | Topological graph extraction: nodes, labels, and directional edges |
-| **04** | **RAG Match** | pgvector Cosine | Vector embedding similarity classification against OpenTikZ templates |
-| **05** | **Generate** | Okabe-Ito Synthesis | Generates color-accessible, parameterized standalone TikZ code |
-| **06** | **Compile** | LaTeXmk Engine | Multi-turn compilation with bounded 3-attempt self-correction loops |
-| **07** | **Deliver** | Multi-Format Export | Vector SVG, high-res PNG, standalone PDF, and `.tex` bundle |
-
----
-
-## Getting Started
-
-### 1. Database Setup
-Start the pgvector PostgreSQL database:
+### 1. Backend (FastAPI + Python)
 ```bash
-docker compose up -d
+python -m venv venv
+.\venv\Scripts\activate
+pip install -r backend/requirements.txt  # or install from backend/pyproject.toml
+```
+Configure `backend/.env` with your `GROQ_API_KEY` (or comma-separated `GROQ_API_KEYS` for round-robin rotation) and optional Supabase/Postgres settings, then start the API server:
+```bash
+.\venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-### 2. Backend Setup
-```bash
-# Activate virtual environment
-.\venv\Scripts\activate   # Windows
-source venv/bin/activate  # macOS / Linux
-
-# Run FastAPI development server
-uvicorn backend.app.main:app --reload --port 8000
-```
-- API Documentation: `http://localhost:8000/docs`
-- Health check: `http://localhost:8000/health`
-
-### 3. Frontend Setup
+### 2. Frontend (React + Vite)
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
-Open `http://localhost:5173` in your browser.
+Open `http://localhost:5173` in your browser (Vite proxies `/upload` and `/jobs` to `http://127.0.0.1:8000`).
 
 ---
 
-## Evaluation & Tests
+## Benchmark Summary (10 Evaluation Flowcharts)
 
-Run full test suite:
-```bash
-pytest tests/ -v
-```
+Evaluated on 5 plain-paper and 5 ruled-notebook flowcharts (`deruling_mode=auto`):
 
-Run end-to-end pipeline verification:
-```bash
-python tests/run_full_pipeline_e2e.py
-```
-
----
-
-## Licenses & Attribution
-Vendored OpenTikZ assets are maintained under CC0-1.0 (graphics/templates) and MIT (tooling/code). See [vendor/opentikz/ATTRIBUTION.md](vendor/opentikz/ATTRIBUTION.md) for details.
-
+| Metric | Plain paper (5) | Ruled paper (5) | All sketches (10) |
+| :--- | :--- | :--- | :--- |
+| Compilation Success Rate | 100.0% (5 / 5) | 100.0% (5 / 5) | 100.0% (10 / 10) |
+| First-Attempt Compilation | 100.0% (5 / 5) | 100.0% (5 / 5) | 100.0% (10 / 10) |
+| Manual-Review Failures | 0 | 0 | 0 |
+| Mean Compile Retries | 0.00 | 0.00 | 0.00 |
+| Mean End-to-End Latency | 15.59 s | 17.67 s | 16.63 s |

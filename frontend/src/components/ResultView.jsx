@@ -21,7 +21,9 @@ import {
   FileQuestion,
   Columns,
   LineChart,
-  GitFork
+  GitFork,
+  ZoomIn,
+  ZoomOut
 } from 'lucide-react';
 
 // Helper to convert SVG content or URL to a high-resolution PNG using HTML5 Canvas
@@ -112,7 +114,7 @@ export function ResultEmptyState({ onReset }) {
           No Diagram Compiled Yet
         </h2>
         <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed mb-6 font-mono">
-          Upload a hand-drawn diagram sketch or whiteboard photo to run autonomous OpenCV deskewing, VLM topological graph extraction, and standalone LaTeX TikZ compilation.
+          Upload a hand-drawn diagram sketch or whiteboard photo to run image cleanup, shape and connector mapping, and standalone LaTeX TikZ compilation.
         </p>
         <button
           type="button"
@@ -121,15 +123,6 @@ export function ResultEmptyState({ onReset }) {
         >
           <span>+ Upload New Sketch</span>
         </button>
-        <div className="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-center gap-3 text-[11px] font-mono text-slate-400 dark:text-slate-500">
-          <span>OpenCV Deruling</span>
-          <span>&bull;</span>
-          <span>pgvector RAG</span>
-          <span>&bull;</span>
-          <span>TeX Live Compiler</span>
-          <span>&bull;</span>
-          <span>Multi-Format Export</span>
-        </div>
       </div>
     </BlurFade>
   );
@@ -173,7 +166,7 @@ export function ResultSkeletonState({ job, onReset }) {
             <div className="flex-1 my-4 border border-dashed border-slate-200 dark:border-slate-800 rounded-lg flex items-center justify-center">
               <div className="text-center space-y-2 text-slate-400 text-xs font-mono">
                 <Code className="w-8 h-8 mx-auto opacity-40 animate-spin text-sky-500" />
-                <p>Synthesizing Okabe-Ito TikZ syntax...</p>
+                <p>Generating vector preview and LaTeX source...</p>
               </div>
             </div>
             <div className="h-3 w-48 bg-slate-100 dark:bg-slate-800/60 rounded"></div>
@@ -191,7 +184,7 @@ export function VlmErrorState({ job, onReset }) {
   const vlmError =
     job?.metadata?.vlm_error ||
     job?.stages?.vlm_extract?.error ||
-    'Vision model was unable to detect diagram nodes or topological connectors from the uploaded sketch.';
+    'Unable to detect diagram shapes or connectors from the uploaded image.';
   const retries =
     job?.stages?.vlm_extract?.retries || job?.metadata?.vlm_retries || 0;
 
@@ -207,19 +200,19 @@ export function VlmErrorState({ job, onReset }) {
               <div>
                 <div className="flex items-center gap-2.5 flex-wrap">
                   <h3 className="text-base font-bold text-rose-900 dark:text-rose-100">
-                    Vision Extraction Incomplete
+                    Diagram Parsing Incomplete
                   </h3>
                   <span className="px-2 py-0.5 rounded-full text-[10.5px] font-mono font-medium bg-rose-100 dark:bg-rose-900/80 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-700">
-                    VLM PARSE ERROR
+                    PARSE ERROR
                   </span>
                   {retries > 0 && (
                     <span className="text-[10px] font-mono text-rose-600 dark:text-rose-400">
-                      ({retries} VLM retries exhausted)
+                      ({retries} retries exhausted)
                     </span>
                   )}
                 </div>
                 <p className="text-xs text-rose-700 dark:text-rose-300/90 mt-1 max-w-xl leading-relaxed">
-                  The Groq Qwen 3.8-27b VLM could not reliably isolate distinct node boundaries, directional arrows, or readable text labels from this image.
+                  Could not reliably isolate distinct shape boundaries, directional arrows, or readable text labels from this image.
                 </p>
               </div>
             </div>
@@ -235,7 +228,7 @@ export function VlmErrorState({ job, onReset }) {
 
           {vlmError && (
             <div className="mt-4 p-3 rounded-lg bg-rose-100/60 dark:bg-slate-950/80 border border-rose-200 dark:border-rose-900/50 font-mono text-[11px] text-rose-800 dark:text-rose-300 overflow-x-auto">
-              <span className="text-rose-500 font-semibold">&gt; VLM Diagnostic: </span>
+              <span className="text-rose-500 font-semibold">&gt; Diagnostic: </span>
               {vlmError}
             </div>
           )}
@@ -351,6 +344,10 @@ export function ResultView({ job, onReset, onError }) {
   const [compileError, setCompileError] = useState(null);
   const [compileSuccessMsg, setCompileSuccessMsg] = useState(null);
   const [showFullEditorError, setShowFullEditorError] = useState(false);
+  const [svgZoom, setSvgZoom] = useState(1);
+  const [svgPan, setSvgPan] = useState({ x: 0, y: 0 });
+  const [isPanningSvg, setIsPanningSvg] = useState(false);
+  const panStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
 
   // Monaco Editor References
   const editorRef = useRef(null);
@@ -668,15 +665,11 @@ export function ResultView({ job, onReset, onError }) {
                   : 'Processing'}
               </span>
 
-              {/* Edited Badge */}
-              {isEdited ? (
+              {/* Edited Badge (only shown when code has been modified) */}
+              {isEdited && (
                 <span className="badge-edited" title="Code differs from initial generated.tex">
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
                   edited
-                </span>
-              ) : (
-                <span className="badge-original" title="Matches initial generated.tex">
-                  original
                 </span>
               )}
             </div>
@@ -883,16 +876,88 @@ export function ResultView({ job, onReset, onError }) {
 
             {/* Content Area */}
             <div className="output-content flex-1 flex flex-col min-h-0">
-              {/* Tab 1: Full-Width Vector SVG View */}
+              {/* Tab 1: Full-Width Vector SVG View with Zoom & Pan Controls */}
               {activeTab === 'svg' && (
-                <div className="svg-wrapper p-4">
-                  {svgContent ? (
+                <div className="w-full flex-1 flex flex-col p-3 gap-2 min-h-[440px]">
+                  {(svgContent || svgUrl) && (
+                    <div className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-100/80 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 text-xs">
+                      <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        Drag to adjust • Scroll or use buttons to zoom
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setSvgZoom((z) => Math.max(0.4, Number((z - 0.2).toFixed(2))))}
+                          className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                          title="Zoom Out"
+                        >
+                          <ZoomOut className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="font-mono text-[11px] w-11 text-center text-slate-700 dark:text-slate-200">
+                          {Math.round(svgZoom * 100)}%
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSvgZoom((z) => Math.min(3.0, Number((z + 0.2).toFixed(2))))}
+                          className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300"
+                          title="Zoom In"
+                        >
+                          <ZoomIn className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setSvgZoom(1); setSvgPan({ x: 0, y: 0 }); }}
+                          className="ml-1 px-2 py-0.5 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-[10.5px] text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700"
+                          title="Reset zoom and position"
+                        >
+                          Reset
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {svgContent || svgUrl ? (
                     <div
-                      className="rendered-svg-target"
-                      dangerouslySetInnerHTML={{ __html: svgContent }}
-                    />
-                  ) : svgUrl ? (
-                    <img src={svgUrl} alt="Rendered OpenTikZ SVG" className="preview-img" />
+                      className={`w-full flex-1 min-h-[380px] rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white overflow-hidden flex items-center justify-center select-none ${
+                        isPanningSvg ? 'cursor-grabbing' : 'cursor-grab'
+                      }`}
+                      onWheel={(e) => {
+                        e.preventDefault();
+                        const delta = e.deltaY < 0 ? 0.15 : -0.15;
+                        setSvgZoom((z) => Math.min(3.0, Math.max(0.4, Number((z + delta).toFixed(2)))));
+                      }}
+                      onMouseDown={(e) => {
+                        setIsPanningSvg(true);
+                        panStartRef.current = { x: e.clientX, y: e.clientY, panX: svgPan.x, panY: svgPan.y };
+                      }}
+                      onMouseMove={(e) => {
+                        if (!isPanningSvg) return;
+                        setSvgPan({
+                          x: panStartRef.current.panX + (e.clientX - panStartRef.current.x),
+                          y: panStartRef.current.panY + (e.clientY - panStartRef.current.y),
+                        });
+                      }}
+                      onMouseUp={() => setIsPanningSvg(false)}
+                      onMouseLeave={() => setIsPanningSvg(false)}
+                    >
+                      <div
+                        className="w-full h-full flex items-center justify-center"
+                        style={{
+                          transform: `translate(${svgPan.x}px, ${svgPan.y}px) scale(${svgZoom})`,
+                          transformOrigin: 'center center',
+                          transition: isPanningSvg ? 'none' : 'transform 120ms ease-out',
+                        }}
+                      >
+                        {svgContent ? (
+                          <div
+                            className="rendered-svg-target w-full h-full flex items-center justify-center"
+                            dangerouslySetInnerHTML={{ __html: svgContent }}
+                          />
+                        ) : (
+                          <img src={svgUrl} alt="Rendered OpenTikZ SVG" className="preview-img pointer-events-none" />
+                        )}
+                      </div>
+                    </div>
                   ) : (
                     <div className="p-8 text-center text-slate-400 text-xs font-mono">
                       <Code className="w-8 h-8 mx-auto mb-2 opacity-50" />

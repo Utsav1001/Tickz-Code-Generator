@@ -596,6 +596,15 @@ def generate_vector_svg_from_structure(
     spine_index = {nid: i for i, nid in enumerate(spine)}
     edge_elements = []
 
+    def _half_extents(nid: str) -> Tuple[int, int]:
+        nt = (nodes_by_id[nid].type or "process").lower()
+        if nt in ["decision", "condition", "diamond", "rhombus"]:
+            return 72, 38
+        if nt in ["circle", "disc", "dot"]:
+            r = max(22, min(bw, bh) // 2)
+            return r, r
+        return bw // 2, bh // 2
+
     for e in struct.edges:
         src = str(e.from_id)
         tgt = str(e.to_id)
@@ -604,6 +613,8 @@ def generate_vector_svg_from_structure(
 
         sx, sy = coords[src]
         tx, ty = coords[tgt]
+        s_hw, s_hh = _half_extents(src)
+        t_hw, t_hh = _half_extents(tgt)
         lbl = html.escape(e.label or "")
 
         if src in spine_index and tgt in spine_index:
@@ -612,35 +623,35 @@ def generate_vector_svg_from_structure(
             
             if t_idx == s_idx + 1:
                 # Direct sequential downward flow
-                edge_elements.append(f'  <line x1="{sx}" y1="{sy + bh//2}" x2="{tx}" y2="{ty - bh//2}" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
+                edge_elements.append(f'  <line x1="{sx}" y1="{sy + s_hh}" x2="{tx}" y2="{ty - t_hh}" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
                 if lbl:
                     edge_elements.append(f'  <text x="{sx + 14}" y="{(sy + ty)//2}" font-size="12" fill="#5A5A5A" font-weight="600">{lbl}</text>')
             elif t_idx > s_idx + 1:
                 # Forward bypass jumping past intermediate nodes (route around right side)
-                bx = sx + bw//2 + 55
-                path_d = f"M {sx + bw//2} {sy} L {bx} {sy} L {bx} {ty} L {tx + bw//2} {ty}"
+                bx = max(sx + s_hw, tx + t_hw) + 55
+                path_d = f"M {sx + s_hw} {sy} L {bx} {sy} L {bx} {ty} L {tx + t_hw} {ty}"
                 edge_elements.append(f'  <path d="{path_d}" fill="none" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
                 if lbl:
-                    edge_elements.append(f'  <text x="{sx + bw//2 + 15}" y="{sy - 8}" font-size="12" fill="#5A5A5A" font-weight="600">{lbl}</text>')
+                    edge_elements.append(f'  <text x="{sx + s_hw + 15}" y="{sy - 8}" font-size="12" fill="#5A5A5A" font-weight="600">{lbl}</text>')
             else:
                 # Feedback loop / self-loop jumping upward (route around left side)
-                lx = sx - bw//2 - 45
-                path_d = f"M {sx - bw//2} {sy} L {lx} {sy} L {lx} {ty} L {tx - bw//2} {ty}"
+                lx = min(sx - s_hw, tx - t_hw) - 45
+                path_d = f"M {sx - s_hw} {sy} L {lx} {sy} L {lx} {ty} L {tx - t_hw} {ty}"
                 edge_elements.append(f'  <path d="{path_d}" fill="none" stroke="#CC79A7" stroke-width="2" marker-end="url(#loop-arrow)" />')
                 if lbl:
                     edge_elements.append(f'  <text x="{lx + 6}" y="{ty - 8}" font-size="12" fill="#7a2a5e" font-weight="600">{lbl}</text>')
 
         elif src in spine and tgt in left_side_set:
             # Lateral branch to left side node
-            edge_elements.append(f'  <line x1="{sx - bw//2}" y1="{sy}" x2="{tx + bw//2}" y2="{ty}" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
+            edge_elements.append(f'  <line x1="{sx - s_hw}" y1="{sy}" x2="{tx + t_hw}" y2="{ty}" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
             if lbl:
-                edge_elements.append(f'  <text x="{sx - bw//2 - 28}" y="{sy - 8}" font-size="12" fill="#5A5A5A" font-weight="600">{lbl}</text>')
+                edge_elements.append(f'  <text x="{sx - s_hw - 28}" y="{sy - 8}" font-size="12" fill="#5A5A5A" font-weight="600">{lbl}</text>')
 
         elif src in spine and tgt in right_side_set:
             # Lateral branch to right side node
-            edge_elements.append(f'  <line x1="{sx + bw//2}" y1="{sy}" x2="{tx - bw//2}" y2="{ty}" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
+            edge_elements.append(f'  <line x1="{sx + s_hw}" y1="{sy}" x2="{tx - t_hw}" y2="{ty}" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
             if lbl:
-                edge_elements.append(f'  <text x="{sx + bw//2 + 18}" y="{sy - 8}" font-size="12" fill="#5A5A5A" font-weight="600">{lbl}</text>')
+                edge_elements.append(f'  <text x="{sx + s_hw + 18}" y="{sy - 8}" font-size="12" fill="#5A5A5A" font-weight="600">{lbl}</text>')
 
         elif src in left_side_set and tgt in spine_index:
             # Left side node connecting back to spine
@@ -648,10 +659,10 @@ def generate_vector_svg_from_structure(
             p_idx = spine_index.get(s_parent, len(spine))
             t_idx = spine_index[tgt]
             if t_idx <= p_idx:
-                path_d = f"M {sx} {sy - bh//2} L {sx} {ty} L {tx - bw//2} {ty}"
+                path_d = f"M {sx} {sy - s_hh} L {sx} {ty} L {tx - t_hw} {ty}"
                 edge_elements.append(f'  <path d="{path_d}" fill="none" stroke="#CC79A7" stroke-width="2" marker-end="url(#loop-arrow)" />')
             else:
-                path_d = f"M {sx} {sy + bh//2} L {sx} {ty} L {tx - bw//2} {ty}"
+                path_d = f"M {sx} {sy + s_hh} L {sx} {ty} L {tx - t_hw} {ty}"
                 edge_elements.append(f'  <path d="{path_d}" fill="none" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
             if lbl:
                 edge_elements.append(f'  <text x="{sx + 10}" y="{ty - 8}" font-size="12" fill="#7a2a5e" font-weight="600">{lbl}</text>')
@@ -662,16 +673,16 @@ def generate_vector_svg_from_structure(
             p_idx = spine_index.get(s_parent, len(spine))
             t_idx = spine_index[tgt]
             if t_idx <= p_idx:
-                path_d = f"M {sx} {sy - bh//2} L {sx} {ty} L {tx + bw//2} {ty}"
+                path_d = f"M {sx} {sy - s_hh} L {sx} {ty} L {tx + t_hw} {ty}"
                 edge_elements.append(f'  <path d="{path_d}" fill="none" stroke="#CC79A7" stroke-width="2" marker-end="url(#loop-arrow)" />')
             else:
-                path_d = f"M {sx} {sy + bh//2} L {sx} {ty} L {tx + bw//2} {ty}"
+                path_d = f"M {sx} {sy + s_hh} L {sx} {ty} L {tx + t_hw} {ty}"
                 edge_elements.append(f'  <path d="{path_d}" fill="none" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
             if lbl:
                 edge_elements.append(f'  <text x="{sx - 35}" y="{ty - 8}" font-size="12" fill="#7a2a5e" font-weight="600">{lbl}</text>')
 
         else:
-            edge_elements.append(f'  <line x1="{sx}" y1="{sy + bh//2}" x2="{tx}" y2="{ty - bh//2}" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
+            edge_elements.append(f'  <line x1="{sx}" y1="{sy + s_hh}" x2="{tx}" y2="{ty - t_hh}" stroke="#5A5A5A" stroke-width="2" marker-end="url(#arrow)" />')
             if lbl:
                 edge_elements.append(f'  <text x="{sx + 14}" y="{(sy + ty)//2}" font-size="12" fill="#5A5A5A" font-weight="600">{lbl}</text>')
 
